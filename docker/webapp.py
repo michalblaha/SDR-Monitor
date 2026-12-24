@@ -12,6 +12,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
+import conversation
 import numpy as np
 from archive import acquisition_traces, thin, traces
 from common import ANALYSIS, DETECTION, INTERVAL, SOURCE, WINDOW, ZONE, encode, slots
@@ -19,7 +20,13 @@ from radio import BANDS, HISTORY
 from scheduler import health
 
 STATIC = Path(__file__).parent / "web"
-FILES = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css", "/icon.svg": "icon.svg"}
+FILES = {
+    "/": "index.html",
+    "/app.js": "app.js",
+    "/chat.js": "chat.js",
+    "/style.css": "style.css",
+    "/icon.svg": "icon.svg",
+}
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -70,10 +77,27 @@ def page(store, kind, before=2**63 - 1):
             for item in events:
                 item["details"] = json.loads(item["details"])
             return events
-        if kind == "jobs":
+        if kind in ("jobs", "threads"):
+            # Replies stay inside the original card. The chat filter orders by last activity.
+            recent = ""
+            source, turn = "jobs j", "j"
+            if kind == "threads":
+                recent = """WITH activity AS (
+                      SELECT json_extract(input,'$.analysis_id') AS root, rowid AS at
+                        FROM jobs WHERE kind='chat'
+                      UNION ALL SELECT id, rowid FROM jobs WHERE kind='question'
+                    ), recent AS (SELECT root, max(at) AS last_turn FROM activity GROUP BY root)"""
+                source = "recent JOIN jobs j ON recent.root=j.id JOIN jobs t ON recent.last_turn=t.rowid"
+                turn = "t"
             jobs = store.rows(
-                """SELECT rowid AS seq,id,kind,start,end,created,state,finished,attempt,result,error,backend,elapsed
-                               FROM jobs WHERE rowid<? ORDER BY rowid DESC LIMIT 40""",
+                f"""{recent} SELECT {turn}.rowid AS seq, j.id,j.kind,j.start,j.end,
+                      {turn}.created,{turn}.state,{turn}.finished,{turn}.attempt,
+                      {turn}.result,{turn}.error,{turn}.backend,{turn}.elapsed,
+                      CASE WHEN {turn}.kind IN ('question','chat')
+                           THEN substr(json_extract({turn}.input,'$.question'),1,160) END AS question,
+                      (SELECT COUNT(*) FROM jobs WHERE kind='chat'
+                       AND json_extract(input,'$.analysis_id')=j.id) AS replies
+                    FROM {source} WHERE j.kind!='chat' AND {turn}.rowid<? ORDER BY {turn}.rowid DESC LIMIT 40""",
                 (before,),
             )
             for job in jobs:
@@ -190,13 +214,15 @@ def plot(store, receiver, params):
 def perform(path, body, store, scheduler, now):
     if not isinstance(body, dict):
         raise ValueError("Neplatná žádost")
+    if path == "/api/analyze":
+        band = body.get("band")
+        if band:
+            parse_band(band)
+        start, end = int(body.get("start", now - 3600)), int(body.get("end", now))
+        return {"id": scheduler.manual(band, start, end, now, body.get("question", ""))}
+    if path == "/api/chat":
+        return {"id": scheduler.followup(body["id"], body["previous_id"], body["question"], now)}
     with store.lock, store.db:
-        if path == "/api/analyze":
-            band = body.get("band")
-            if band:
-                parse_band(band)
-            start, end = int(body.get("start", now - 3600)), int(body.get("end", now))
-            return {"id": scheduler.manual(band, start, end, now)}
         if path == "/api/ack":
             store.db.execute("UPDATE events SET seen=1 WHERE notify=1 AND id<=?", (int(body["id"]),))
         elif path == "/api/labels":
@@ -255,7 +281,8 @@ def serve(endpoint, store, scheduler, receiver):
                 ):
                     return self.reply({"error": "Neplatný původ žádosti"}, 403)
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 2048:
+                maximum = 8192 if url.path in ("/api/chat", "/api/analyze") else 2048
+                if not 0 < length <= maximum:
                     raise ValueError("Neplatná velikost žádosti")
                 return self.reply(
                     perform(url.path, json.loads(self.rfile.read(length)), store, scheduler, now)
@@ -266,7 +293,11 @@ def serve(endpoint, store, scheduler, receiver):
             if url.path == "/api/status":
                 return self.reply(report(store, receiver, now))
             if url.path == "/api/older":
-                return self.reply(page(store, params["kind"], int(params["before"])))
+                return self.reply(page(store, params["kind"], int(params.get("before", 2**63 - 1))))
+            if url.path == "/api/chat":
+                return self.reply(
+                    conversation.thread(store, params["id"], int(params.get("before", 2**63 - 1)))
+                )
             if url.path == "/api/plot":
                 return self.reply(plot(store, receiver, params))
             if url.path == "/api/job":

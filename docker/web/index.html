@@ -8,6 +8,7 @@
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
+    <script defer src="/chat.js"></script>
   </head>
   <body>
     <header>
@@ -113,7 +114,10 @@
               </div>
               <p class="text" id="verdict">Zatím není k dispozici žádná analýza.</p>
               <p class="caption" id="next"></p>
-              <a class="link" href="#analyses">Historie analýz →</a>
+              <div class="row brief-links">
+                <a class="link" href="#analyses">Historie analýz →</a>
+                <button id="ask-latest" class="link" hidden>Zeptat se AI</button>
+              </div>
             </article>
             <article class="brief">
               <div class="row">
@@ -130,9 +134,13 @@
           <h1>Analýzy AI</h1>
           <button class="primary analyze">Spustit analýzu</button>
         </div>
-        <p id="queue"></p>
+        <div class="row analysis-filters">
+          <p id="queue"></p>
+          <button id="only-threads" aria-pressed="false">Jen chaty</button>
+        </div>
         <div id="jobs" class="cards"></div>
         <button id="older-jobs" hidden>Starší analýzy</button>
+        <button id="older-threads" hidden>Starší chaty</button>
       </section>
       <section id="events" hidden>
         <div class="heading">
@@ -159,21 +167,84 @@
       <div class="cards" id="detail-card"></div>
       <div class="actions"><button type="button" class="cancel">Zavřít</button></div>
     </dialog>
-    <dialog id="manual">
+    <dialog id="manual" aria-labelledby="request-title">
       <form id="request">
-        <h2>Nová analýza</h2>
-        <label>Pásmo<select name="band" id="scope"></select></label>
-        <label
-          >Období<select name="seconds">
-            <option value="900">Posledních 15 minut</option>
-            <option value="3600" selected>Poslední hodina</option>
-            <option value="21600">Posledních 6 hodin</option>
-            <option value="86400">Posledních 24 hodin</option>
-          </select></label
-        >
-        <p>Scanner předá AI souhrny uzavřených měření a srovnání s historií.</p>
+        <h2 id="request-title">Nová analýza</h2>
+        <div class="scope-fields">
+          <label>Pásmo<select name="band" id="scope"></select></label>
+          <label
+            >Období<select name="seconds" id="period">
+              <option value="900">Posledních 15 minut</option>
+              <option value="3600" selected>Poslední hodina</option>
+              <option value="21600">Posledních 6 hodin</option>
+              <option value="86400">Posledních 24 hodin</option>
+              <option value="custom">Vlastní interval…</option>
+            </select></label
+          >
+        </div>
+        <div id="custom-period" hidden>
+          <div class="scope-fields">
+            <label>Od<input type="datetime-local" id="from-time" required disabled /></label>
+            <label>Do<input type="datetime-local" id="to-time" required disabled /></label>
+          </div>
+          <p class="caption" id="period-note"></p>
+        </div>
+        <label for="question" class="field-title">Otázka pro AI <span class="caption">nepovinná</span></label>
+        <textarea
+          id="question"
+          name="question"
+          rows="4"
+          maxlength="1200"
+          placeholder="Např. Co se změnilo na 868,3 MHz oproti předchozí hodině?"
+        ></textarea>
+        <button type="button" class="link" id="ask-frequency" hidden></button>
+        <p>Bez otázky dostanete přehled změn v pásmu. Na každou odpověď můžete navázat v chatu.</p>
+        <p class="caption shared">Dotazy zpracuje Codex. Chat vidí všichni s přístupem k monitoru.</p>
+        <p class="form-error" id="request-error" role="alert" hidden></p>
         <div class="actions">
-          <button type="button" class="cancel">Zrušit</button><button class="primary">Zadat analýzu</button>
+          <button type="button" class="cancel">Zrušit</button
+          ><button class="primary" id="request-submit">Zadat analýzu</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="chat" aria-labelledby="chat-title">
+      <div class="row chat-head">
+        <div>
+          <p class="eyebrow" id="chat-kind">ANALÝZA AI</p>
+          <h2 id="chat-title">Chat o analýze</h2>
+          <p id="chat-scope" class="caption"></p>
+        </div>
+        <button class="cancel" type="button" aria-label="Zavřít chat" title="Zavřít">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6" /></svg>
+        </button>
+      </div>
+      <div id="chat-log" class="cards" tabindex="0" aria-label="Historie chatu">
+        <div id="chat-original"></div>
+        <button type="button" id="older-replies" hidden>Starší zprávy</button>
+        <div id="chat-replies"></div>
+      </div>
+      <form id="chat-form">
+        <div class="starters" id="starters" hidden>
+          <button type="button">Co nejvíc vybočuje?</button>
+          <button type="button">Porovnej s předchozím obdobím.</button>
+        </div>
+        <p id="chat-error" class="form-error" role="alert" hidden></p>
+        <div class="composer">
+          <textarea
+            id="followup"
+            aria-label="Navazující otázka"
+            required
+            rows="2"
+            maxlength="1200"
+            placeholder="Zeptejte se na toto měření…"
+          ></textarea>
+          <button class="primary" id="chat-send" disabled aria-label="Odeslat otázku">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+          </button>
+        </div>
+        <div class="row caption chat-note">
+          <span>Dotazy zpracuje Codex. Chat vidí všichni s přístupem k monitoru.</span>
+          <span id="question-length"></span>
         </div>
       </form>
     </dialog>

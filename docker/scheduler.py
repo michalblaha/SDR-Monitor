@@ -3,11 +3,14 @@
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import conversation
+import spectrum_query
 from ai_contract import validate
 from archive import aggregate
 from common import (
@@ -51,6 +54,7 @@ class Scheduler:
         self.store = store
         self.db = store.db
         self.receiver = receiver
+        self.preparing = threading.Lock()
         with self.db:
             if self.store.get("started") is None:
                 first = self.db.execute("SELECT min(start) FROM measurements").fetchone()[0]
@@ -66,10 +70,15 @@ class Scheduler:
     def snapshot(self, start, end, band=None, events=None):
         def overview(a, b):
             reports = self.store.reports(a, b, band)
-            return [
+            groups = [
                 aggregate([r for r in reports if r["profile"] == key])
                 for key in sorted({r["profile"] for r in reports})
             ]
+            for group in groups:
+                group["peak_window_local"] = datetime.fromtimestamp(
+                    group["peak_window_utc"], LOCAL
+                ).isoformat()
+            return groups
 
         current = overview(start, end)
         duration = end - start
@@ -110,7 +119,9 @@ class Scheduler:
             for v in events[:24]
         ]
         recent = self.db.execute(
-            "SELECT result FROM jobs WHERE state='done' AND end<=? ORDER BY end DESC LIMIT 3", (start,)
+            """SELECT result FROM jobs WHERE state='done' AND end<=?
+               AND kind NOT IN ('question','chat') ORDER BY end DESC LIMIT 3""",
+            (start,),
         )
         # Only observations leave the scanner. No user-provided device labels or raw samples.
         return {
@@ -141,22 +152,82 @@ class Scheduler:
         )
         return bool(cursor.rowcount)
 
-    def manual(self, band, start, end, now):
+    def manual(self, band, start, end, now, question=""):
         if band not in [None, *BANDS, "history"] or not 0 <= start < end <= now or end - start > 86400:
             raise ValueError("Vyberte platné pásmo a období v minulosti do 24 hodin.")
+        return self._interactive(
+            now, conversation.question_text(question), band=band, start=start, end=end
+        )
+
+    def followup(self, key, previous_id, question, now):
+        if not isinstance(key, str) or not isinstance(previous_id, str):
+            raise ValueError("Chybí analýza nebo poslední odpověď.")
+        return self._interactive(
+            now,
+            conversation.question_text(question, required=True),
+            root_id=key,
+            previous_id=previous_id,
+        )
+
+    def _interactive(
+        self, now, question, *, band=None, start=None, end=None, root_id=None, previous_id=None
+    ):
+        # Only one request may prepare archive evidence. The receiver, normal scheduler
+        # and HTTP readers keep running while the requesting thread reads the files.
+        if not self.preparing.acquire(blocking=False):
+            raise ValueError("Načítám podklady k předchozímu dotazu. Zkuste to za chvíli.")
+        try:
+            requested = spectrum_query.targets(question)
+            kind = "question" if question else "manual"
+            with self.store.lock:
+                if root_id is not None:
+                    root = conversation.analysis(self.db, root_id)
+                    duplicate = conversation.check_previous(self.db, root, previous_id, question)
+                    if duplicate:
+                        return duplicate
+                    kind = "chat"
+                    start, end = root["start"], root["end"]
+                    base = json.loads(root["input"])
+                    data = {"analysis_id": root_id, "previous_id": previous_id}
+                self._check_limit(now)
+                if root_id is None:
+                    base = data = self.snapshot(start, end, band)
+                    if not base["measurements"]:
+                        raise ValueError("Zatím chybí uzavřené měření pro dané období.")
+                known = (
+                    conversation.saved_evidence(self.db, root_id, base) if requested and root_id else {}
+                )
+                missing = [pair for pair in requested if pair not in known]
+                groups = spectrum_query.plan(self.store, base, missing)
+            if question:
+                data["question"] = question
+            if requested:
+                known.update(zip(missing, spectrum_query.evidence(missing, groups), strict=True))
+                data["frequency_data"] = [known[pair] for pair in requested]
+            key = kind + "-" + uuid.uuid4().hex[:16]
+            with self.store.lock, self.db:
+                self.enqueue(key, kind, start, end, data, now)
+            return key
+        finally:
+            self.preparing.release()
+
+    def _check_limit(self, now):
         if (
             self.db.execute(
-                "SELECT count(*) FROM jobs WHERE kind='manual' AND created>?", (now - 60,)
+                "SELECT count(*) FROM jobs WHERE kind IN ('manual','question','chat') AND created>?",
+                (now - 60,),
             ).fetchone()[0]
             >= 3
         ):
             raise ValueError("Nejvýše tři ruční požadavky za minutu.")
-        snapshot = self.snapshot(start, end, band)
-        if not snapshot["measurements"]:
-            raise ValueError("Zatím chybí uzavřené měření pro dané období.")
-        key = "manual-" + uuid.uuid4().hex[:16]
-        self.enqueue(key, "manual", start, end, snapshot, now)
-        return key
+        if (
+            self.db.execute(
+                """SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')
+               AND kind IN ('manual','question','chat')"""
+            ).fetchone()[0]
+            >= 6
+        ):
+            raise ValueError("Ve frontě už čeká šest ručních požadavků. Vyčkejte na dokončení.")
 
     def close_intervals(self, now):
         # Wait for the detector to publish all closed windows before taking a snapshot.
@@ -288,11 +359,16 @@ class Scheduler:
         if type(elapsed) not in (int, float) or not 0 <= elapsed <= TIMEOUT + 15:
             raise ValueError("Chybná doba analýzy")
         result = validate(output["result"])
+        interactive = job["kind"] in ("question", "chat")
+        if interactive:
+            result = dict(result, notify=False, rescan_mhz=None)
         self.db.execute(
             """UPDATE jobs SET state='done',finished=?,result=?,backend=?,elapsed=?,error=NULL
                          WHERE id=?""",
             (now, encode(result), output["backend"], float(elapsed), job["id"]),
         )
+        if interactive:
+            return
         request = json.loads(job["input"])
         events = request.get("events", [])
         if result["notify"]:
@@ -397,9 +473,9 @@ class Scheduler:
         if not worker.get("authenticated") or worker["status"] != "ready":
             return
         job = self.db.execute(
-            """SELECT * FROM jobs WHERE state='queued' AND due<=?
-            ORDER BY CASE kind WHEN 'event' THEN 0 WHEN 'review' THEN 1 WHEN 'manual' THEN 2 ELSE 3 END,
-            start ASC LIMIT 1""",
+            """SELECT rowid AS seq,* FROM jobs WHERE state='queued' AND due<=?
+            ORDER BY CASE kind WHEN 'event' THEN 0 WHEN 'review' THEN 1 WHEN 'hourly' THEN 2 ELSE 3 END,
+            created, rowid LIMIT 1""",
             (now,),
         ).fetchone()
         if not job:
@@ -410,7 +486,7 @@ class Scheduler:
             data["kind"] = "event"
             self.db.execute("UPDATE jobs SET input=? WHERE id=?", (encode(data), job["id"]))
         else:
-            data = json.loads(job["input"])
+            data = conversation.model_input(self.db, job)
         token = uuid.uuid4().hex
         self.db.execute(
             "UPDATE jobs SET state='running',token=?,attempt=attempt+1,launched=? WHERE id=?",

@@ -86,7 +86,11 @@ def notifications():
         page.locator("#events-list button.link").first.click()
         page.wait_for_selector("#detail[open]")
         assert "DEMO" in page.inner_text("#detail-card")
-        page.click("#detail .cancel")
+        page.click("#detail .chat-link")
+        page.wait_for_selector("#chat-original .answer-message")
+        assert "DEMO" in page.inner_text("#chat-original")
+        page.click("#chat .cancel")
+        page.wait_for_url("**/#events")
         page.click("#ack")
         page.wait_for_selector("#badge", state="hidden")
         browser.close()
@@ -119,6 +123,17 @@ def run():
         compose("stop", "ai")
         first = call("status")
         job = call("analyze", {"band": "ism868"})["id"]
+        report = next(x for x in first["jobs"] if x["kind"] == "hourly" and x["state"] == "done")
+        root = report["id"]
+        question = {"id": root, "previous_id": root, "question": "Jaká je síla signálu na 868,35 MHz?"}
+        reply = call("chat", question)["id"]
+        assert call("chat", question)["id"] == reply
+        queued = call("chat?id=" + root)
+        assert (
+            queued["replies"][0]["state"] == "queued"
+            and queued["original"]["result"] == report["result"]
+        )
+        assert queued["replies"][0]["frequency_data"][0]["current"]["windows"] > 0
         offline = wait(lambda s: s["ai"]["status"] == "offline" and s["pending"] > 0)
         assert offline["measurements"] > first["measurements"]
         compose("restart", "scanner")
@@ -134,6 +149,15 @@ def run():
             )
         )
         print("AI outage, continued capture, scanner restart, queue replay OK", flush=True)
+        restored = call("chat?id=" + root)
+        assert restored["original"] == queued["original"] and len(restored["replies"]) == 1
+        turn = restored["replies"][0]
+        assert turn["state"] == "done" and turn["question"] == question["question"]
+        assert turn["id"] == reply and turn["backend"] == "fixture"
+        assert turn["frequency_data"] == queued["replies"][0]["frequency_data"]
+        assert "s kontextem" in turn["result"]["summary"]
+        assert call("older?kind=threads")[0]["id"] == root
+        print("Hourly chat, deduplication and recovery with original measurements OK", flush=True)
         compose("stop", "detector")
         stopped = wait(
             lambda s: (

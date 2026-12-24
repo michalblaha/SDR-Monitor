@@ -11,6 +11,7 @@ services:
         command -v hackrf_sweep
         python -c "import sqlite3, pyarrow, scanner; from device import load_library; load_library()"
         test -f /app/web/app.js
+        test -f /app/web/chat.js
         test -w /data
         test -w /detection
         test -w /analysis

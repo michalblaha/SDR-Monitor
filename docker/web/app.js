@@ -12,6 +12,7 @@ const names = {
 const levels = { normal: "Běžný stav", notice: "K ověření", high: "Významná", critical: "Kritická" };
 const kinds = {
   manual: "Ruční analýza",
+  question: "Vlastní dotaz",
   hourly: "Hodinová analýza",
   event: "Mimořádná analýza",
   review: "Kontrola přeměření",
@@ -45,6 +46,11 @@ const clock = (s, details = false) =>
         second: "2-digit",
       })
     : "—";
+function period(start, end) {
+  const date = (s) =>
+    new Date(s * 1000).toLocaleDateString("cs-CZ", { timeZone: statusData?.timezone || "Europe/Prague" });
+  return clock(start, true) + " – " + clock(end, date(start) !== date(end));
+}
 const text = (tag, content, cls) => {
   const e = document.createElement(tag);
   e.textContent = content;
@@ -69,8 +75,11 @@ const past = {
   events: { limit: 100, key: "id" },
   alerts: { limit: 100, key: "id" },
   jobs: { limit: 40, key: "seq" },
+  threads: { limit: 40, key: "seq" },
 };
-let onlyAlerts = false;
+let onlyAlerts = false,
+  onlyThreads = false,
+  chatHistory = [];
 function historyItems(kind, fresh) {
   const p = past[kind];
   if (p.expanded) {
@@ -127,7 +136,14 @@ function toast(message) {
 }
 function route() {
   const target = location.hash.slice(1);
-  tab = ["events", "analyses", "signals"].includes(target) ? target : "monitor";
+  const chatId = target.match(/^chat\/([a-z0-9-]{1,100})$/)?.[1];
+  tab = chatId
+    ? history.state?.from || "analyses"
+    : ["events", "analyses", "signals"].includes(target)
+      ? target
+      : "monitor";
+  if (chatId) showChat(chatId);
+  else if ($("chat").open) $("chat").close();
   document.querySelectorAll("main>section").forEach((e) => (e.hidden = e.id !== tab));
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === "#" + tab));
   if (tab === "monitor" && statusData) {
@@ -135,7 +151,8 @@ function route() {
     updatePlot();
     draw();
   }
-  window.scrollTo(0, 0);
+  if (!chatId) window.scrollTo(0, 0);
+  if (tab === "analyses" && onlyThreads) refreshThreads();
 }
 function changeBand(key) {
   if (!statusData) return;
@@ -293,33 +310,79 @@ function makeJob(job) {
   card.id = "job-" + job.id;
   const r = job.result;
   const tag = r ? pill(r.severity) : text("span", job.state === "running" ? "Probíhá" : "Ve frontě", "pill");
-  card.append(
-    row(tag, text("strong", kinds[job.kind]), text("time", clock(job.start, true) + " – " + clock(job.end))),
-  );
+  card.append(row(tag, text("strong", kinds[job.kind]), text("time", period(job.start, job.end))));
+  if (job.question) card.append(text("p", job.question, "question-preview"));
   card.append(text("p", r?.summary || job.error || "Čekám na výsledek…", "text"));
-  if (r) {
-    const more = document.createElement("details");
-    const list = document.createElement("ul");
-    for (const item of r.evidence) list.append(text("li", item));
-    more.append(
-      text("summary", "Podklady a doporučení"),
-      list,
-      text("p", r.uncertainty),
-      text("p", r.recommendation),
-      text(
-        "div",
-        (job.backend === "fixture" ? "Simulace" : "Codex") +
-          " · " +
-          fmt(job.elapsed) +
-          " s · " +
-          clock(job.finished, true),
-        "caption",
-      ),
+  const actions = text("div", "", "job-actions");
+  if (r) actions.append(resultDetails(job));
+  if (r || job.kind === "question" || job.replies) {
+    const count = (job.replies || 0) + Number(job.kind === "question");
+    actions.append(
+      button(count ? "Otevřít chat · " + count : "Zeptat se AI", () => openChat(job.id), "chat-link"),
     );
-    card.append(more);
+    card.append(actions);
   }
   return card;
 }
+function resultDetails(job) {
+  const r = job.result;
+  const more = document.createElement("details");
+  const list = document.createElement("ul");
+  for (const item of r.evidence) list.append(text("li", item));
+  more.append(
+    text("summary", "Podklady a doporučení"),
+    list,
+    text("p", r.uncertainty),
+    text("p", r.recommendation),
+    text(
+      "div",
+      (job.backend === "fixture" ? "Simulace" : "Codex") +
+        " · " +
+        fmt(job.elapsed) +
+        " s · " +
+        clock(job.finished, true),
+      "caption",
+    ),
+  );
+  return more;
+}
+function renderJobs() {
+  const list = onlyThreads ? chatHistory : statusData.jobs;
+  const kind = onlyThreads ? "threads" : "jobs";
+  const key = kind + list.map((j) => j.id + j.state + j.attempt + "-" + j.replies).join();
+  if (key === lastJobKey && $("jobs").children.length) return;
+  lastJobKey = key;
+  const opened = [...$("jobs").querySelectorAll("details[open]")].map((e) => e.closest("article").id);
+  $("older-jobs").hidden = $("older-threads").hidden = true;
+  $("jobs").replaceChildren(...historyItems(kind, list).map(makeJob));
+  if (!list.length)
+    $("jobs").append(
+      empty(
+        onlyThreads
+          ? "Zatím žádné chaty. Položte otázku při nové analýze nebo otevřete některou z dokončených."
+          : "První pravidelná analýza se spustí v " + clock(statusData.next) + ".",
+      ),
+    );
+  for (const id of opened) {
+    const el = $(id)?.querySelector("details");
+    if (el) el.open = true;
+  }
+}
+async function refreshThreads() {
+  try {
+    chatHistory = await api("older?kind=threads");
+    if (onlyThreads && statusData) renderJobs();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+$("only-threads").onclick = () => {
+  onlyThreads = !onlyThreads;
+  $("only-threads").setAttribute("aria-pressed", String(onlyThreads));
+  $("only-threads").textContent = onlyThreads ? "Všechny analýzy" : "Jen chaty";
+  if (onlyThreads) refreshThreads();
+  else if (statusData) renderJobs();
+};
 function updateNotification() {
   let on = false;
   try {
@@ -358,7 +421,9 @@ function render() {
   $("ai-status").textContent =
     d.retrying && d.ai.status === "ready" ? "Čeká na opakování" : statuses[d.ai.status] || "Neznámý stav";
   $("ai-status").className = "pill " + (d.ai.authenticated && !d.retrying ? "normal" : "high");
-  const finished = d.jobs.find((j) => j.result);
+  const finished = d.jobs.find((j) => j.result && j.kind !== "question");
+  $("ask-latest").hidden = !finished;
+  $("ask-latest").onclick = () => openChat(finished.id);
   $("verdict").textContent = finished?.result.summary || "Zatím není k dispozici žádná analýza.";
   $("next").textContent = "Další analýza v " + clock(d.next) + " · ve frontě " + d.pending;
   $("usage").textContent = "V Dockeru volno " + fmt(d.free / 2 ** 30, 0) + " GiB · " + d.timezone;
@@ -429,18 +494,7 @@ function render() {
       }
     }
   }
-  const key = d.jobs.map((j) => j.id + j.state + j.attempt).join();
-  if (key !== lastJobKey || !$("jobs").children.length) {
-    lastJobKey = key;
-    const opened = [...$("jobs").querySelectorAll("details[open]")].map((e) => e.parentNode.id);
-    $("jobs").replaceChildren(...historyItems("jobs", d.jobs).map(makeJob));
-    if (!d.jobs.length)
-      $("jobs").append(empty("První pravidelná analýza se spustí v " + clock(d.next) + "."));
-    for (const id of opened) {
-      const el = $(id)?.querySelector("details");
-      if (el) el.open = true;
-    }
-  }
+  renderJobs();
   $("queue").textContent =
     "Ve frontě " +
     d.pending +
@@ -473,6 +527,7 @@ async function refresh() {
     statusData = await api("status");
     if (first) makeBands();
     render();
+    if (tab === "analyses" && onlyThreads) refreshThreads();
   } catch (e) {
     $("led").classList.remove("ok");
     $("device").textContent = "Bez spojení";
@@ -774,35 +829,7 @@ $("notify").onclick = async () => {
   }
   updateNotification();
 };
-for (const b of document.querySelectorAll(".analyze"))
-  b.onclick = () => {
-    $("scope").value = "";
-    $("manual").showModal();
-  };
 for (const b of document.querySelectorAll(".cancel")) b.onclick = () => b.closest("dialog").close();
-$("request").onsubmit = async (e) => {
-  e.preventDefault();
-  const fields = new FormData(e.target);
-  if (!statusData) {
-    toast("Čekám na připojení ke scanneru.");
-    return;
-  }
-  const end = statusData.now;
-  try {
-    await api("analyze", {
-      band: fields.get("band") || null,
-      start: end - Number(fields.get("seconds")),
-      end,
-    });
-    $("manual").close();
-    toast("Scanner přijal požadavek na analýzu.");
-    location.hash = "analyses";
-    await refresh();
-  } catch (err) {
-    $("manual").close();
-    toast(err.message);
-  }
-};
 function labelDialog(frequency) {
   $("save").reset();
   $("frequency").value = frequency ? frequency.toFixed(6) : "";
@@ -826,7 +853,9 @@ $("save").onsubmit = async (e) => {
 };
 window.addEventListener("resize", draw);
 window.addEventListener("hashchange", route);
-route();
-refresh();
-setInterval(refresh, 3500);
-setInterval(updatePlot, 2000);
+window.addEventListener("DOMContentLoaded", () => {
+  route();
+  refresh();
+  setInterval(refresh, 3500);
+  setInterval(updatePlot, 2000);
+});

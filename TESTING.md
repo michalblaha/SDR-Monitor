@@ -20,7 +20,9 @@ Zkoušky proběhly 24. prosince 2026 na Macu Apple M1 s Docker Desktop, HackRF O
 | Data a retence | Test s posunem času kontroluje agregaci a hranice uchování 24 h, 30 dní a 365 dní. Kontrola SQLite `quick_check` u provozního archivu vrátila `ok`. |
 | Obnova po restartu | Při úplném restartu Docker Desktop se do 22 s bez ručního zásahu obnovily tři služby, šest pásem, přihlášení AI a web. Celý Mac se během testu nerestartoval. |
 | Přesun projektu | Po přejmenování adresáře na `SDR-Monitor` ukazoval Compose na nový soubor projektu, zůstaly stejné čtyři svazky i 457 dříve uzavřených měření. Kontrolní součty všech osmi původních CSV a logů se shodovaly. |
-| Další testy | 37 automatických testů pokrývá také přenos FFT, chybějící a poškozené dávky, časové mezery, opakovanou hodinu při změně času, obnovu po chybě, souběh úloh, omezení přeměření a kontrolu odpovědí modelu. |
+| Dotaz a navazující odpověď | Na živém archivu prošel v Chromu výběr vlastní hodiny, dotaz na konkrétní frekvenci, obnovení stránky při zpracování navazující otázky a návrat přes filtr chatů. Obě odpovědi přišly od Codexu. Nezávislá kontrola porovnala maximum s podrobnými průchody a čas maxima i váženou obsazenost se 120 minutovými soubory za obě hodiny. |
+| Obnova chatu | Izolovaná sestava se zastavenou AI přijala otázku k hodinové analýze. Po zopakování požadavku, restartu scanneru a obnovení AI vznikla právě jedna odpověď se stejnými podklady. |
+| Další testy | 53 automatických testů pokrývá také přenos FFT, chybějící a poškozené dávky, časové mezery, opakovanou hodinu při změně času, obnovu po chybě, souběh úloh, omezení přeměření a kontrolu odpovědí modelu. |
 
 ### První částečná hodina
 
@@ -68,6 +70,7 @@ uv pip install --python "$test_env/bin/python" -r requirements-dev.txt
 ruff check docker scripts tests
 ruff format --check docker scripts tests
 node --check docker/web/app.js
+node --check docker/web/chat.js
 python -m pytest -q
 PYTHONPATH=docker python tests/check_history.py
 ```
@@ -85,6 +88,8 @@ python tests/check_replay.py
 python tests/check_dashboard.py
 ./sdr demo-stop
 ```
+
+V simulaci `check_dashboard.py` zkouší také výběr z grafu, odmítnutí chybného časového intervalu, zobrazení naměřených hodnot, odeslání otázky s více řádky, návrat přes historii prohlížeče a otevření chatu po načtení stránky. Simulace používá předem připravenou odpověď. Na provozním webu tento test pouze otevírá dostupné výsledky, žádnou otázku neodesílá.
 
 ### Kontroly běžícího přijímače
 

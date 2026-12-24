@@ -46,12 +46,23 @@ Dvě nejčastěji sledovaná pásma se střídají ve společné dávce. Čas je
 |---|---|
 | Každá celá hodina | Po uzavření dat vloží jednu úlohu za předchozí hodinu. Intervaly eviduje v UTC, dashboard zobrazuje Europe/Prague. První hodina smí být částečná. |
 | Potvrzená anomálie | Zadá mimořádnou analýzu. Pravidelný termín zůstane zachován. |
-| Žádost z dashboardu | Zadá analýzu zvoleného pásma a období do 24 hodin, nejvýše tři požadavky za minutu. |
+| Žádost z dashboardu | Zadá přehled nebo rozbor konkrétní otázky pro zvolené pásmo a období do 24 hodin. |
+| Další zpráva v chatu | Připojí otázku k existující analýze se stejným časem a měřením. |
 | Obnovení provozu | Doplní nezpracované intervaly, pro které existují data. Celý interval bez dat označí jako provozní mezeru. |
 
 Scanner vkládá do `/analysis` souhrn, srovnání s předchozím obdobím a dostupnými dny před 1, 2 a 7 dny, kvalitu měření, výběr nálezů a část minulých závěrů. AI nemá plánovač. Spouští `codex exec` v dočasné pracovní složce s vypnutým shellem, vyhledáváním a subagenty, s režimem pouze pro čtení a se schématem JSON. Odpověď obě strany kontrolují. Scanner přijme pouze odpověď odpovídající čekajícímu pokusu. Při chybě nebo vypršení limitu 300 s opakuje úlohu s rostoucí prodlevou od 15 s do jedné hodiny.
 
 Po mimořádné analýze lze provést jediné přeměření na skutečně naměřené frekvenci z daného pásma do hodiny od události. Scanner omezí rozsah na 2 MHz, použije 64 průchodů a krok přibližně 5 kHz. AI může dostat výsledek ke kontrole. Platí společný strop šesti mimořádných analýz a kontrol za klouzavou hodinu. Pravidelné a ruční analýzy mají vlastní pravidla.
+
+## Analýza na dotaz a konverzace
+
+- `POST /api/analyze` přijímá volitelné pole `question` spolu s pásmem `band` a intervalem `start`, `end` v sekundách UTC. Prázdná otázka zachovává druh úlohy `manual`. Otázka vytvoří samostatnou analýzu `question`.
+- `GET /api/chat?id=…` načte původní analýzu a nejnovějších 20 navazujících odpovědí. Parametr `before` přijímá `seq` první zobrazené odpovědi. `GET /api/older?kind=threads` řadí konverzace podle posledního dotazu.
+- `POST /api/chat` přijímá `id` původní analýzy, `previous_id` poslední zobrazené odpovědi a `question`. První navazující zpráva má `previous_id` stejné jako `id`. Scanner vyžaduje dokončenou předchozí odpověď. Dvojí doručení téhož dotazu vrátí stejnou úlohu, pokud v konverzaci mezitím nepřibyla další zpráva. Požadavky POST používají JSON a hlavičku `X-SDR: dashboard`.
+- Každá odpověď `chat` má vlastní záznam ve stejné frontě. Scanner při odeslání přiloží uložený vstup a výsledek původní analýzy, nejvýše šest posledních výměn ze stejné konverzace a poslední výběr frekvencí. U dlouhých zpráv omezí počet přiložených výměn podle velikosti. Uložená historie zůstane celá.
+- Při uvedení konkrétní frekvence nebo rozsahu vybere scanner odpovídající profil s nejjemnějším rozlišením z původního měření. Čtení minutových souborů probíhá mimo zámek databáze. Pro jeden bod používá nejbližší střed FFT, pro rozsah body uvnitř výběru. Pokud je interval užší než rozestup bodů a žádný střed v něm neleží, použije nejbližší bod ke středu intervalu.
+- Za zvolené i předchozí stejně dlouhé období s totožným profilem spočítá maximum, čas okna s maximem, medián dílčích mediánů, obvyklou úroveň, počty průchodů a obsazenost váženou počtem průchodů. Přidá vývoj v nejvýše šesti časových úsecích. Chybějící údaje označí. Informace o frekvenci už uložené v původním dotazu nebo posledních výměnách lze znovu použít po vypršení retence minutových souborů.
+- Přednost mají mimořádné analýzy, kontroly přeměření a pravidelné hodiny. Ruční požadavky včetně chatu sdílejí limit tří za klouzavou minutu a šesti nevyřízených požadavků. Dotazy `question` a `chat` jsou oddělené od automatických hlášení. Jejich odpovědi scanner vynechává při sestavování budoucích souhrnů a neumožňuje jim spustit upozornění ani přeměření.
 
 ## Upozornění a archiv
 

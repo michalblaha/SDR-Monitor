@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS jobs(
 CREATE INDEX IF NOT EXISTS job_state ON jobs(state,due);
 CREATE INDEX IF NOT EXISTS job_times ON jobs(created);
 CREATE INDEX IF NOT EXISTS completed_jobs ON jobs(state,end);
+CREATE INDEX IF NOT EXISTS chat_by_analysis ON jobs(json_extract(input,'$.analysis_id'))
+  WHERE kind='chat';
+CREATE UNIQUE INDEX IF NOT EXISTS chat_by_previous ON jobs(json_extract(input,'$.previous_id'))
+  WHERE kind='chat';
 CREATE TABLE IF NOT EXISTS rescans(
   job TEXT PRIMARY KEY, frequency REAL, state TEXT, created INTEGER, result TEXT
 );
@@ -239,6 +243,8 @@ def aggregate(rows):
         "sweeps": sum(x["sweeps"] for x in rows),
         "windows": len(rows),
         "valid_windows": sum(x["valid"] for x in rows),
+        "first_window_utc": min(x["start"] for x in rows),
+        "last_window_utc": max(x["start"] for x in rows),
         "window_seconds_total": len(rows) * WINDOW,
         "first_sample_utc": int(min(x["first"] for x in rows)),
         "last_sample_utc": int(max(x["last"] for x in rows)),
@@ -250,6 +256,7 @@ def aggregate(rows):
         "noise_db": round(float(np.median([x["noise_db"] for x in rows])), 1),
         "peak_db": peak["peak_db"],
         "peak_mhz": peak["peak_mhz"],
+        "peak_window_utc": peak["start"],
         "occupied": round(
             float(np.average([x["occupied"] for x in rows], weights=[x["sweeps"] for x in rows])), 5
         ),
