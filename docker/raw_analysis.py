@@ -6,6 +6,7 @@ import re
 from contextlib import closing
 
 import numpy as np
+import rtl_decode
 from event_iq import describe, open_regular
 from radio import MHZ
 
@@ -186,7 +187,19 @@ def compute(archive, data, plan):
             raw = file.read(size + 1)
             if len(raw) != size:
                 raise ValueError("Změna délky záznamu.")
-        result = continuous(data, np.frombuffer(raw, "i1").reshape(-1, 2), plan)
+        samples = np.frombuffer(raw, "i1").reshape(-1, 2)
+        result = continuous(data, samples, plan)
+        if key:
+            info = archive.info(key)
+            if info and "rtl_433" in info:
+                result["rtl_433"] = info["rtl_433"]
+        elif result["peaks_hz_dbfs"]:
+            # An import has no historical baseline. Use contrast in the requested slice.
+            peak, power = result["peaks_hz_dbfs"][0]
+            if power >= result["median_spectrum_dbfs"] + 15:
+                result["rtl_433"] = rtl_decode.verify(
+                    samples, data["sample_rate_hz"], data["center_hz"], peak
+                )
     if source(archive, path) != data:
         raise ValueError("Záznam se mezitím změnil.")
     return result

@@ -8,7 +8,7 @@ FROM runtime AS detector
 COPY common.py probe.py radio.py detector.py ./
 
 FROM runtime AS scanner
-RUN apt-get update && apt-get install -y --no-install-recommends hackrf tzdata \
+RUN apt-get update && apt-get install -y --no-install-recommends hackrf rtl-433 tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data /analysis && chown 1000:1000 /analysis && chmod 2770 /analysis
 

@@ -103,14 +103,14 @@ class Scheduler:
                 args.append(band)
             count = self.db.execute("SELECT COUNT(*) FROM events WHERE " + clause, args).fetchone()[0]
             rows = self.db.execute(
-                "SELECT details FROM events WHERE "
+                "SELECT id,details FROM events WHERE "
                 + clause
                 + """
                 ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
                          time DESC, ABS(json_extract(details,'$.delta_db')) DESC LIMIT 24""",
                 args,
             )
-            events = [json.loads(row[0]) for row in rows]
+            events = [dict(json.loads(row["details"]), event_id=row["id"]) for row in rows]
         else:
             count = len(events)
         signals = [
@@ -119,6 +119,11 @@ class Scheduler:
             else v
             for v in events[:24]
         ]
+        for signal in signals:
+            if key := signal.get("event_id"):
+                info = self.store.iq.info(key)
+                if info and "rtl_433" in info:
+                    signal["rtl_433"] = info["rtl_433"]
         recent = self.db.execute(
             """SELECT result FROM jobs WHERE state='done' AND end<=?
                AND kind NOT IN ('question','chat') ORDER BY end DESC LIMIT 3""",
@@ -372,7 +377,9 @@ class Scheduler:
                 try:
                     self.store.iq.save(event_id, report, c, now)
                     if self.store.iq.info(event_id) and hasattr(self.receiver, "request_burst"):
-                        self.receiver.request_burst(event_id, freq)
+                        queued = self.receiver.request_burst(event_id, freq)
+                        if queued and family == "positive":
+                            c["event_id"] = event_id
                 except (OSError, ValueError):
                     logging.exception("Uložení IQ selhalo pro událost %s", event_id)
                 fresh.append(c)
@@ -545,6 +552,12 @@ class Scheduler:
         if job["kind"] == "event":
             # Other detector reports may have arrived after the trigger.
             data = self.snapshot(job["start"], job["end"], events=json.loads(job["input"])["events"])
+            # Allow the queued follow-up capture to finish without holding up other jobs.
+            if now - job["created"] < 30 and any(
+                "event_id" in event and "rtl_433" not in event for event in data["events"]
+            ):
+                self.db.execute("UPDATE jobs SET due=? WHERE id=?", (now + 1, job["id"]))
+                return
             data["kind"] = "event"
             self.db.execute("UPDATE jobs SET input=? WHERE id=?", (encode(data), job["id"]))
         else:

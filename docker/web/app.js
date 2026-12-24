@@ -264,6 +264,18 @@ async function updatePlot() {
   }
 }
 
+function verificationDetails(verification, source) {
+  const result =
+    verification.status === "decoded"
+      ? Object.entries(verification.models)
+          .map(([model, count]) => model + " × " + count)
+          .join(", ")
+      : verification.status === "no_match"
+        ? "žádná rozpoznaná zpráva"
+        : "ověření se nezdařilo";
+  return text("p", "rtl_433 · " + source + " · " + result, "caption");
+}
+
 function makeCard(event) {
   const card = text("article", "", event.notify && !event.seen ? "unseen" : "");
   const kind = { system: "Provoz", signal: "Detektor", ai: "Analýza AI" }[event.type];
@@ -295,6 +307,7 @@ function makeCard(event) {
     );
   }
   if (event.iq && event.iq.expires > statusData.now) {
+    if (event.iq.rtl_433) card.append(verificationDetails(event.iq.rtl_433, "následný příjem"));
     card.append(
       row(
         button("Analyzovat IQ", () => askIQ(event), "chat-link"),
@@ -479,7 +492,7 @@ function render() {
     "-" +
     (onlyAlerts ? d.alerts : d.events)
       .filter((e) => e.iq)
-      .map((e) => e.id + ":" + e.iq.bytes)
+      .map((e) => e.id + ":" + e.iq.bytes + ":" + e.iq.rtl_433?.status)
       .join();
   if (newKey !== notificationKey) {
     notificationKey = newKey;

@@ -76,6 +76,7 @@ def main():
     scheduler = Scheduler(store, receiver)
     http = serve(os.getenv("SDR_LISTEN", "127.0.0.1:8680"), store, scheduler, receiver)
     receiver.start()
+    threading.Thread(target=store.iq.verify_pending, args=(stop,), name="rtl_433", daemon=True).start()
     threading.Thread(target=store.iq.cleanup, args=(stop,), name="iq-expiry", daemon=True).start()
     threading.Thread(target=http.serve_forever, name="http", daemon=True).start()
     logging.info(

@@ -7,6 +7,7 @@ services:
       - sh
       - -ec
       - |
+        command -v rtl_433
         command -v hackrf_info
         command -v hackrf_sweep
         python -c "import sqlite3, pyarrow, scanner; from device import load_library; load_library()"

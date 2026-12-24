@@ -69,6 +69,16 @@ Od verze v1.3.0 ukládá scanner surové vzorky do svazku `sdr_iq` připojeného
 
 Číslo 123 nahraďte ID nálezu. Oba binární soubory mají prokládané dvojice I, Q jako dvě osmibitová celá čísla se znaménkem bez hlavičky. Průchody jsou seřazené podle dávky, průchodu a frekvenčního výřezu. Jeden USB blok se může opakovat pro dvě různé části FFT. Pro následný příjem se střed posune o 1 MHz od cíle. Přesné ladění uvádí `capture.center_hz`. Zatímco je jediný HackRF přeladěný, běžné skenování krátce čeká. Souvislý soubor může chybět při výpadku, větším počtu nálezů najednou nebo u změn šumu bez konkrétní frekvence.
 
+### Ověření signálu pomocí rtl_433
+
+Při potvrzeném zesílení (`rise`) nebo nové či zvýšené aktivitě (`activity`) scanner automaticky ověří následný souvislý záznam. Využívá stejné prahy a potlačení opakovaných hlášení jako detektor. Při běžném skenování, změně šumu a vymizení signálu se dekodér nespouští. Přerušované průchody `sweep.cs8` zůstávají pro FFT.
+
+Scanner v samostatném vlákně posune vybranou frekvenci do středu, odfiltruje okolí a převede 8 MS/s na 250 kS/s. Program `rtl_433` je součástí obrazu scanneru a čte pouze vzorky z paměti. Další přeladění ani samostatný přijímač nepotřebuje. Ověření běží i bez AI. Po restartu scanner zpracuje i dosud neověřené platné záznamy těchto událostí. Mimořádná úloha AI počká na výsledek nejvýše 30 sekund od svého vzniku.
+
+V **Událostech** a `meta.json` najdete u dostupného záznamu výsledek. Shoda ukazuje možný model v okolí cíle, kde mohl vysílat i jiný zdroj. Bez rozpoznané zprávy mohl signál mezitím skončit nebo používat nepodporovaný protokol. Scanner předává AI souhrn včetně až pěti nejčastějších modelů a počtů zpráv. Identifikátory zařízení a obsah dekódovaných zpráv neukládá.
+
+U vlastního souvislého importu chybí historie. Scanner spustí ověření kolem nejsilnějšího bodu vybraného výřezu, pokud převyšuje medián průměrného spektra výřezu alespoň o 15 dB. Pro dekódování používá vstup od 50 kS/s a nejvýše první dva miliony vzorků po převodu. Výsledek se zobrazí ve **Výpočtu z RAW**. Při chybě dekodéru zůstane rozbor FFT k dispozici.
+
 **Dotaz s přílohami.** V novém dotazu i v chatu otevřete **Připojit soubory RAW** a zadejte každou cestu na vlastní řádek. Cesty můžete vložit také přímo do textu, například „Porovnej /iq/123/sweep.cs8 a /iq/123/capture.cs8. Zůstal po přeladění signál na stejné frekvenci?“ Maximálně čtyři soubory na dotaz. Výběr události v chatu připojí její dostupné záznamy ve stejném pásmu a období. Ručně zadané cesty mohou sloužit i ke srovnání s jinou událostí. Bez nového výběru se používají dřívější výsledky.
 
 AI vybere parametry FFT, frekvenční výřez a počet časových úseků. Scanner ověří parametry, načte vybrané soubory a předá AI výsledky. U průchodů zachová původní velikost FFT. Do Codexu se posílají cesty, metadata, otázka a číselné charakteristiky. Vzorky zůstávají místně. Jeden takový dotaz může vyvolat dvě volání Codexu. Historie chatu a číselné rozbory zůstávají dostupné po expiraci.

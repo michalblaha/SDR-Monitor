@@ -2,6 +2,7 @@
 
 import logging
 import os
+import queue
 import shutil
 import stat
 import threading
@@ -11,6 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
+import rtl_decode
 from common import WINDOW, ZONE, publish, read_json, slots, write_json
 from device import IQ_BYTES, IQ_RATE
 from radio import BANDS, LNA, MHZ, MIN_FREE, VGA, fft_db
@@ -35,6 +37,9 @@ class IQArchive:
         self.saved = {}
         self.used = 0
         self.restore()
+        self.to_verify = queue.SimpleQueue()
+        for key in self.saved:
+            self.queue_verification(key)
 
     def restore(self):
         for folder in self.root.iterdir():
@@ -227,6 +232,46 @@ class IQArchive:
                 raise
             self.saved[key] = meta
             self.used += len(samples)
+            self.queue_verification(key)
+
+    def queue_verification(self, key):
+        meta = self.saved[key]
+        if (
+            meta["kind"] in ("rise", "activity")
+            and meta["frequency_mhz"]
+            and "capture" in meta
+            and "rtl_433" not in meta
+        ):
+            self.to_verify.put(key)
+
+    def verify_capture(self, key):
+        with self.lock:
+            meta = self.info(key)
+            if not meta or "rtl_433" in meta:
+                return
+            file = self.open_file(key, "capture.cs8")
+        with file:
+            samples = np.frombuffer(file.read(IQ_BYTES), "i1").reshape(-1, 2)
+        capture = meta["capture"]
+        result = rtl_decode.verify(
+            samples, capture["sample_rate_hz"], capture["center_hz"], round(meta["frequency_mhz"] * MHZ)
+        )
+        with self.lock:
+            if self.info(key):
+                updated = dict(self.saved[key], rtl_433=result)
+                write_json(self.root / str(key) / "meta.json", updated)
+                self.saved[key] = updated
+
+    def verify_pending(self, stop):
+        while not stop.is_set():
+            try:
+                key = self.to_verify.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                self.verify_capture(key)
+            except Exception:
+                logging.exception("Nelze ověřit IQ události %s přes rtl_433", key)
 
     def info(self, key, now=None):
         with self.lock:
@@ -284,6 +329,8 @@ class IQArchive:
             info = self.info(key)
             frames = self.frames(key)
         result = describe(info, frames)
+        if "rtl_433" in info:
+            result["rtl_433"] = info["rtl_433"]
         if not self.info(key):
             raise ValueError("Platnost IQ záznamu skončila.")
         return result

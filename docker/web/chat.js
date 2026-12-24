@@ -313,6 +313,10 @@ function chatTurn(item, original) {
       if (result.error) raw.append(text("p",result.error));
       else if (result.fft) {
         raw.append(text("p","FFT " + result.fft + " · krok " + fmt(result.step_hz,1) + " Hz · " + result.fft_count + " bloků"));
+        if (result.rtl_433) {
+          const source = result.path.startsWith("/imports/") ? "import" : "následný příjem";
+          raw.append(verificationDetails(result.rtl_433, source));
+        }
         for (const [hz,level] of result.peaks_hz_dbfs)
           raw.append(text("p",mhz(hz/1e6)+" MHz · "+fmt(level,2)+" dBFS"));
       } else raw.append(text("p",mhz(result.measured_mhz)+" MHz · "+result.sweeps+" průchodů · maximum "+db(result.peak_db)));

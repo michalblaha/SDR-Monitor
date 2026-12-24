@@ -4,7 +4,9 @@ import threading
 import time
 from pathlib import Path
 
+import event_iq
 import radio
+import rtl_decode
 import scheduler
 import webapp
 from playwright.sync_api import expect, sync_playwright
@@ -50,6 +52,14 @@ def test_iq_in_browser(app, monkeypatch):
                 ]
                 == 3
             )
+            monkeypatch.setattr(event_iq, "IQ_BYTES", 32768)
+            archive = app.store.iq
+            archive.record(1, round(f * 1e6) + 1000000, stamp + 60, stamp + 62, bytes(32768))
+            expect(page.locator('#events-list a[href="/iq/1/capture.cs8"]')).to_be_visible(timeout=10000)
+            decoded = dict(status="decoded", models={"Nexus-TH": 2}, messages=2)
+            monkeypatch.setattr(rtl_decode, "verify", lambda *args: decoded)
+            archive.verify_capture(archive.to_verify.get_nowait())
+            expect(page.locator("#events-list")).to_contain_text("Nexus-TH × 2", timeout=10000)
             page.get_by_role("button", name="Analyzovat IQ").click()
             expect(page.locator("#iq-coverage")).to_contain_text("3 z 3")
             assert not app.store.rows("SELECT * FROM jobs")

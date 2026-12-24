@@ -2,6 +2,12 @@
 
 Změny jsou řazené od nejnovějších. Data odpovídají místnímu času v Praze.
 
+## v1.4.0 · 2026-12-24 · Ověření nových a zesílených signálů pomocí rtl_433
+
+- Scanner automaticky ověřuje souvislé IQ po potvrzeném zesílení nebo nárůstu aktivity. Výsledek je vidět v Událostech a doplňuje podklady AI. Mimořádná analýza může na výsledek čekat až 30 sekund.
+- U vlastních RAW souborů se ověřuje špička alespoň 15 dB nad mediánem spektra výřezu. Do souhrnu se ukládají rozpoznané modely a počty zpráv bez obsahu zpráv a identifikátorů zařízení.
+- Dekodér je součástí obrazu scanneru. Po aktualizaci přes `./sdr up` zpracuje i dosud neověřené platné záznamy těchto nálezů. Není potřeba další rádio.
+
 ## v1.3.0 · 2026-12-24 · Archiv RAW IQ, vlastní soubory a širší pásmo 433 MHz
 
 - Scanner ukládá průchody při anomálii do svazku `sdr_iq`. U nálezu s konkrétní frekvencí navíc zkusí po detekci zachytit dvě sekundy souvislého signálu. Běžné skenování během tohoto příjmu krátce čeká.

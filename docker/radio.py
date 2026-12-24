@@ -358,6 +358,7 @@ class Receiver(threading.Thread):
         if SOURCE == "usb" and self.transport in ("mac", "direct") and freq and self.iq:
             try:
                 self.bursts.put_nowait((key, freq, time.monotonic()))
+                return True
             except queue.Full:
                 logging.warning("Plná fronta záznamů IQ, událost %s má jen průchody", key)
 
