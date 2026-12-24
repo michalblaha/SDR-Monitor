@@ -1,0 +1,7 @@
+# Cesta musí označovat ověřený HackRF uvnitř Linuxu.
+services:
+  scanner:
+    environment:
+      SDR_TRANSPORT: direct
+    devices:
+      - "${HACKRF_DEVICE:?Nastav HACKRF_DEVICE podle lsusb v Linuxu}:${HACKRF_DEVICE:?Chybi cesta k HackRF}:rw"

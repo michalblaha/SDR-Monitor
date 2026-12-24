@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a1119" />
+    <title>Spektrum · HackRF</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap head">
+        <a class="brand" href="#monitor"><img src="/icon.svg" width="32" height="32" alt="" />Spektrum</a>
+        <nav aria-label="Navigace">
+          <a href="#monitor">Monitor</a><a href="#events">Události <span id="badge" hidden></span></a>
+          <a href="#analyses">Analýzy AI</a><a href="#signals">Signály</a>
+        </nav>
+        <div class="right">
+          <button class="ghost" id="notify" title="Zapnout oznámení v prohlížeči">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 9a6 6 0 0 0-12 0c0 6-2 6-2 8h16c0-2-2-2-2-8M10 20c1 2 3 2 4 0M12 2v1" />
+            </svg>
+            <span>Oznámení</span>
+          </button>
+          <div class="device"><i id="led"></i><span id="device">Připojuji…</span></div>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="warning" role="status" hidden></div>
+      <section id="monitor">
+        <div class="heading">
+          <div>
+            <p class="eyebrow" id="source">HACKRF ONE · RX</p>
+            <h1>Rádiové spektrum</h1>
+          </div>
+          <button class="primary analyze">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 4c.5 6 2 8 8 8-6 0-7.5 2-8 8-.5-6-2-8-8-8 6 0 7.5-2 8-8ZM19 2v6m-3-3h6" /></svg
+            >Spustit analýzu
+          </button>
+        </div>
+        <div id="bands" aria-label="Pásmo"></div>
+        <div class="layout">
+          <article class="spectrum">
+            <div class="toolbar">
+              <div>
+                <h2 id="extent">863–870 MHz</h2>
+                <p class="caption" id="updated">Čekám na vzorky</p>
+              </div>
+              <div class="zoom">
+                <button id="minus" aria-label="Oddálit">−</button><button id="reset">Celé pásmo</button
+                ><button id="plus" aria-label="Přiblížit">+</button>
+              </div>
+            </div>
+            <div class="legend">
+              <span>Maximum</span><span>Medián</span
+              ><span class="marker" id="cursor">Vyberte frekvenci v grafu</span>
+            </div>
+            <div class="canvas"><canvas id="chart" aria-label="Výkon podle frekvence"></canvas></div>
+            <div class="water-head">
+              <h3>Vývoj v čase</h3>
+              <div class="scale"><span id="bottom"></span><b></b><span id="top"></span></div>
+              <select id="granularity" aria-label="Časové rozlišení vodopádu">
+                <option value="detail">Jednotlivá měření</option>
+                <option value="minute">Po minutách</option>
+                <option value="hour">Po hodinách</option>
+              </select>
+            </div>
+            <div class="canvas"><canvas id="water" aria-label="Časový vývoj spektra"></canvas></div>
+            <div class="chart-note">
+              <span id="water-caption">Zobrazení od nejnovějších měření</span
+              ><button class="link" id="remember">+ Pojmenovat signál</button>
+            </div>
+          </article>
+          <aside>
+            <article class="readings">
+              <div class="row">
+                <h3>Poslední měření</h3>
+                <span class="micro" id="clock"></span>
+              </div>
+              <div class="peak-value" id="peak">—</div>
+              <p class="caption">Frekvence nejsilnějšího signálu</p>
+              <dl>
+                <div>
+                  <dt>Maximum</dt>
+                  <dd id="power">—</dd>
+                </div>
+                <div>
+                  <dt>Šumové pozadí</dt>
+                  <dd id="noise">—</dd>
+                </div>
+                <div>
+                  <dt>Průchody v dávce</dt>
+                  <dd id="sweeps">—</dd>
+                </div>
+                <div>
+                  <dt>Dávky za poslední okno</dt>
+                  <dd id="coverage">—</dd>
+                </div>
+                <div>
+                  <dt>Obsazenost za okno</dt>
+                  <dd id="occupancy">—</dd>
+                </div>
+              </dl>
+            </article>
+            <article class="brief">
+              <div class="row">
+                <h3>Analýza AI</h3>
+                <span id="ai-status" class="pill">Čekám</span>
+              </div>
+              <p class="text" id="verdict">Zatím není k dispozici žádná analýza.</p>
+              <p class="caption" id="next"></p>
+              <a class="link" href="#analyses">Historie analýz →</a>
+            </article>
+            <article class="brief">
+              <div class="row">
+                <h3>Události</h3>
+                <a class="link" href="#events">Všechny →</a>
+              </div>
+              <div id="recent"></div>
+            </article>
+          </aside>
+        </div>
+      </section>
+      <section id="analyses" hidden>
+        <div class="heading">
+          <h1>Analýzy AI</h1>
+          <button class="primary analyze">Spustit analýzu</button>
+        </div>
+        <p id="queue"></p>
+        <div id="jobs" class="cards"></div>
+        <button id="older-jobs" hidden>Starší analýzy</button>
+      </section>
+      <section id="events" hidden>
+        <div class="heading">
+          <h1>Události</h1>
+          <button id="ack">Označit vše jako přečtené</button>
+        </div>
+        <button id="only-alerts" aria-pressed="false">Jen nepřečtená upozornění</button>
+        <div id="events-list" class="cards"></div>
+        <button id="older-events" hidden>Starší události</button>
+        <button id="older-alerts" hidden>Starší upozornění</button>
+      </section>
+      <section id="signals" hidden>
+        <div class="heading">
+          <h1>Pojmenované signály</h1>
+          <button class="primary" id="add-label">+ Přidat signál</button>
+        </div>
+        <p>Vlastní značky se zobrazí v grafu. Detekce změn na těchto frekvencích zůstává aktivní.</p>
+        <div id="labels" class="cards"></div>
+      </section>
+      <footer><span id="health"></span><span id="usage"></span></footer>
+    </main>
+    <dialog id="detail">
+      <h2>Podrobnosti analýzy</h2>
+      <div class="cards" id="detail-card"></div>
+      <div class="actions"><button type="button" class="cancel">Zavřít</button></div>
+    </dialog>
+    <dialog id="manual">
+      <form id="request">
+        <h2>Nová analýza</h2>
+        <label>Pásmo<select name="band" id="scope"></select></label>
+        <label
+          >Období<select name="seconds">
+            <option value="900">Posledních 15 minut</option>
+            <option value="3600" selected>Poslední hodina</option>
+            <option value="21600">Posledních 6 hodin</option>
+            <option value="86400">Posledních 24 hodin</option>
+          </select></label
+        >
+        <p>Scanner předá AI souhrny uzavřených měření a srovnání s historií.</p>
+        <div class="actions">
+          <button type="button" class="cancel">Zrušit</button><button class="primary">Zadat analýzu</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="label">
+      <form id="save">
+        <h2>Pojmenovat signál</h2>
+        <label
+          >Frekvence v MHz<input
+            id="frequency"
+            name="mhz"
+            type="number"
+            step="0.000001"
+            min="1"
+            max="6000"
+            required
+        /></label>
+        <label
+          >Název<input name="name" maxlength="60" required placeholder="Např. domácí meteostanice"
+        /></label>
+        <div class="actions">
+          <button type="button" class="cancel">Zrušit</button><button class="primary">Uložit</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

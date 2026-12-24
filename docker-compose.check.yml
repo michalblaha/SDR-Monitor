@@ -1,0 +1,38 @@
+# Jednorázová kontrola prostředí v samostatném projektu sdr-check-*.
+# Bez přístupu k rádiu a bez volání AI. Každý test má skončit kódem 0.
+services:
+  scanner:
+    restart: "no"
+    command:
+      - sh
+      - -ec
+      - |
+        command -v hackrf_info
+        command -v hackrf_sweep
+        python -c "import sqlite3, pyarrow, scanner; from device import load_library; load_library()"
+        test -f /app/web/app.js
+        test -w /data
+        test -w /detection
+        test -w /analysis
+        echo 'scanner OK'
+  detector:
+    restart: "no"
+    command:
+      - sh
+      - -ec
+      - |
+        python -c "import numpy, pyarrow.parquet, detector"
+        test -w /detection
+        echo 'detector OK'
+  ai:
+    restart: "no"
+    command:
+      - sh
+      - -ec
+      - |
+        python3 --version
+        python3 -c "import ai_worker"
+        codex --version
+        test -w /analysis
+        test -w "$$CODEX_HOME"
+        echo 'ai OK'

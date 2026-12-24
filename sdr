@@ -1,0 +1,152 @@
+#!/bin/sh
+# Run from any path, including a freshly installed Docker Desktop on macOS.
+set -eu
+cd "$(dirname "$0")"
+PATH="$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:$PATH"
+export PATH
+export SDR_DASHBOARD_HOST="${SDR_DASHBOARD_HOST:-$(hostname)}"
+mkdir -p .run
+
+stack() {
+    if [ "$(uname -s)" = Darwin ]; then
+        docker compose -f docker-compose.yml "$@"
+    else
+        docker compose -f docker-compose.yml -f docker-compose.usb.yml "$@"
+    fi
+}
+
+demo_stack() {
+    SDR_SOURCE=demo SDR_AI_BACKEND=fixture SDR_BIND=127.0.0.1 SDR_PORT=18680 SDR_WINDOW_SECONDS=3 \
+    SDR_AI_INTERVAL_SECONDS=30 docker compose -p sdr-demo -f docker-compose.yml "$@"
+}
+
+check_stack() {
+    docker compose -p "$check_project" -f docker-compose.yml -f docker-compose.check.yml "$@"
+}
+
+bridge_start() {
+    if [ "$(uname -s)" = Darwin ]; then
+        python3 - <<'PY'
+import os,subprocess,sys
+with open(".run/adapter-start.log","ab") as log:
+    subprocess.Popen([sys.executable,"-u",os.path.abspath("scripts/usb_bridge.py")],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+PY
+    fi
+}
+
+bridge_stop() {
+    if [ "$(uname -s)" = Darwin ]; then
+        python3 - <<'PY'
+import fcntl, os, signal, subprocess, time
+from pathlib import Path
+pid = Path(".run/usb.pid")
+if pid.exists():
+    with pid.open() as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            number=int(f.read().strip())
+            cmd = subprocess.check_output(["ps","-p",str(number),"-o","command="],text=True)
+            if str(Path("scripts/usb_bridge.py").resolve()) not in cmd:
+                raise RuntimeError("Nesouhlasí identita USB adaptéru")
+            os.kill(number,signal.SIGTERM)
+            for _ in range(100):
+                if not pid.read_text().strip():
+                    break
+                time.sleep(.1)
+PY
+    fi
+}
+
+wait_for_rx() {
+    python3 - "${SDR_PORT:-8680}" <<'PY'
+import json,sys,time,urllib.request
+until = time.monotonic() + 35
+started=time.time()
+while time.monotonic() < until:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/api/status",timeout=3) as reply:
+            data=json.load(reply)
+        rx=data["receiver"]
+        if not rx["error"] and rx["last"]>=started and data["detector"]["status"]=="ok":
+            print("Příjem aktivní ·",rx["source"],"· detektor OK · AI",data["ai"]["status"])
+            if data["ai"]["status"]=="login": print("Pro analýzy spusťte ./sdr login")
+            break
+    except (OSError,ValueError):
+        pass
+    time.sleep(1)
+else:
+    sys.exit("Příjem zatím nepotvrzen. Zkontrolujte ./sdr status a ./sdr logs")
+PY
+}
+
+dashboard_links() {
+    published="$(stack port scanner 8680 2>/dev/null)" || return 0
+    port="${published##*:}"
+    case "$published" in
+        0.0.0.0:*)
+            printf 'Dashboard · http://127.0.0.1:%s/\n' "$port"
+            if [ "$(uname -s)" = Darwin ]; then
+                interface="$(route -n get default 2>/dev/null | awk '/interface:/ {print $2; exit}')"
+                address="$(ipconfig getifaddr "$interface" 2>/dev/null || true)"
+                if [ -n "$address" ]; then
+                    printf 'V místní síti · http://%s:%s/\n' "$address" "$port"
+                fi
+            fi
+            ;;
+        *) printf 'Dashboard · http://%s/\n' "$published" ;;
+    esac
+}
+
+case "${1:-status}" in
+    up|start)
+        if [ "$(uname -s)" = Darwin ] && ! docker info >/dev/null 2>&1; then
+            docker desktop start --timeout 120
+        fi
+        stack up --build -d
+        bridge_start
+        dashboard_links
+        wait_for_rx
+        ;;
+    bridge) bridge_start ;;
+    bridge-restart)
+        bridge_stop
+        bridge_start
+        wait_for_rx
+        ;;
+    stop|down)
+        bridge_stop
+        stack down
+        ;;
+    status|ps)
+        stack ps
+        python3 - "${SDR_PORT:-8680}" <<'PY'
+import sys, json, urllib.request,datetime
+try:
+    with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/api/status",timeout=4) as response:
+        d=json.load(response)
+except (OSError,ValueError):
+    sys.exit("Dashboard není dostupný. Spuštění příkazem ./sdr up")
+print("Zdroj",d["source"],"· detektor",d["detector"]["status"],"· AI",d["ai"]["status"])
+print("Uzavřená měření",d["measurements"],"· fronta AI",d["pending"])
+if d.get("retrying"): print("Čeká na opakování po chybě",d["retrying"])
+print("Čekající upozornění",d["unseen"],"· další pravidelná analýza",datetime.datetime.fromtimestamp(d["next"]).astimezone().strftime("%H:%M %Z"))
+if d["receiver"]["error"]: print(d["receiver"]["error"])
+PY
+        dashboard_links
+        ;;
+    logs) stack logs --tail=40 ;;
+    login) docker compose run --rm --build ai codex login --device-auth ;;
+    check)
+        docker compose build
+        check_project="sdr-check-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
+        trap 'check_stack down --volumes' EXIT
+        for service in scanner detector ai; do
+            check_stack run --rm -T "$service"
+        done
+        ;;
+    demo) demo_stack up --build -d; echo 'Simulace · http://127.0.0.1:18680/' ;;
+    demo-stop) demo_stack down ;;
+    *) echo "Použití: ./sdr up | stop | status | logs | bridge | bridge-restart | login | check | demo | demo-stop"; exit 2 ;;
+esac

@@ -1,0 +1,62 @@
+# Plán a nasazení monitoringu rádiového spektra
+
+**Scanner iniciuje všechny AI analýzy.** Tři aplikační služby jsou implementovány v [Docker Compose](docker-compose.yml). V provozu je HackRF One R9 s PortaPackem Mayhem na macOS. Ovládání popisuje [README](README.md), provedené zkoušky a hranice ověření shrnuje [TESTING](TESTING.md).
+
+## Rozdělení práce
+
+| Služba | Odpovědnost | Přístup |
+|---|---|---|
+| `scanner` | Řízení příjmu, FFT, plánování a fronta AI, archiv, upozornění a dashboard | USB přes adaptér na Macu nebo výhradně zvolené USB zařízení v Linuxu, svazky `data`, `detection` a `analysis`, HTTP na 0.0.0.0:8680 |
+| `detector` | Minutové statistiky, historický profil a označení podezřelých změn | Pouze svazek `detection`, bez sítě a USB |
+| `ai` | Na žádost scanneru zpracuje jednu úlohu pomocí `codex exec` a vrátí strukturovaný výsledek | Internet, svazky `analysis` a `codex`, bez přístupu k USB či celé databázi |
+
+Provozní konfigurace má `restart: unless-stopped`. Scanner nečeká na spuštění detektoru ani AI. Každý kontejner má kontrolu stavu, souborový systém obrazu pouze pro čtení, dočasný `/tmp` a odebrané linuxové capabilities. Proces AI běží jako uživatel `node`. Přihlášení probíhá samostatně přes `./sdr login`. Přístup skupiny 1000 umožňuje scanneru a AI bezpečně předávat dokončené soubory v `/analysis`.
+
+## USB a režim příjmu
+
+1. Výchozí volbou bylo přímé USB do scanneru. Při testu [USB/IP v Docker Desktop](https://docs.docker.com/desktop/features/usbip/) na tomto Macu proběhla identifikace i krátký příjem. Při ukončování přenosu došlo k pádu linuxového jádra Docker VM. Tato cesta je z nasazení vyřazená.
+2. Mac používá lokální adaptér `scripts/usb_bridge.py` a knihovnu libhackrf. Přepnutí z režimu Mayhem proběhne po ověření odpovědi identifikující PortaPack, Mayhem a HackRF One. Adaptér zpracuje pouze omezený soubor parametrů pro příjem a pošle vzorky soukromým kanálem `docker compose exec -T` do scanneru. Po ztrátě spojení se znovu připojí. Nevystavuje hostitelský síťový port.
+3. V Linuxu je připravena konfigurace [docker-compose.usb.yml](docker-compose.usb.yml). Kontejner používá stejný přijímací modul přímo přes libhackrf. Je třeba nastavit `HACKRF_DEVICE` pro konkrétní zařízení. Na jiném hardwaru je nutné funkčnost samostatně ověřit.
+4. Výpočet spektra probíhá ve scanneru podle [algoritmu hackrf_sweep](https://github.com/greatscottgadgets/hackrf/blob/v2026.01.3/host/hackrf-tools/src/hackrf_sweep.c) s Hannovým oknem a prokládanými bloky. Používá se 20 MS/s, filtr 15 MHz, LNA 16 dB, VGA 20 dB, vypnutý RF zesilovač a vypnuté napájení antény. Aplikace nepoužívá vysílání ani dekódování zpráv. IQ vzorky se po výpočtu zahodí.
+
+## Plán měření
+
+| Klíč | Rozsah v MHz | Přibližné rozlišení | Průchody v dávce | Cílový interval |
+|---|---:|---:|---:|---:|
+| `ism433` | 430–440 | 9,98 kHz | 32 | 2 s |
+| `ism868` | 863–870 | 9,98 kHz | 32 | 2 s |
+| `vhf` | 30–1000 | 49,50 kHz | 5 | 60 s |
+| `wifi24` | 2400–2500 | 98,04 kHz | 10 | 60 s |
+| `wifi5` | 5000–6000 | 98,04 kHz | 5 | 60 s |
+| `wide` | 1–6000 | 454,55 kHz | 2 | 300 s |
+
+Dvě nejčastěji sledovaná pásma se střídají ve společné dávce. Čas jejich příjmu se proto nesčítá. Ostatní pásma využívají tentýž přijímač. Delší průzkum nebo přeměření může posunout další dávku. Záznam obsahuje skutečné časy a počty průchodů. Úrovně jsou relativní dB. Různé rozlišení FFT a různé zesílení ovlivňují naměřenou úroveň.
+
+## Detekce a kvalita měření
+
+- Každá dávka v `/detection/in` obsahuje osu frekvence, výkon, nastavení, zdroj, časy a očekávaný počet průchodů. Detektor zpracuje uzavřenou minutu. Výstup v `/detection/out` tvoří dva soubory Parquet a závěrečný JSON. Publikace souborů probíhá atomickým přejmenováním. Vadný vstup se odloží a vyvolá provozní upozornění.
+- Profil rozlišuje pásmo, zdroj, nastavení a frekvenční osu. Základ tvoří medián až 15 platných oken a medián absolutních odchylek. Od dvou dostupných předchozích dnů se pro úroveň používá stejná místní hodina v historii až sedmi dnů. První týden se označuje učení profilu.
+- K detekci je třeba alespoň pět platných předchozích oken. Pod 80 % očekávaných průchodů se aktuální okno nepoužije k učení ani novému nálezu. Mezera se nevyplňuje nulami. Při souvislé anomálii se změněné hodnoty nepřebírají jako běžný stav.
+- Sleduje se opakovaný nárůst alespoň o 15 dB nad běžnou úroveň se zohledněním rozptylu, pětinásobný růst obsazenosti, vymizení obvyklé nosné ve třech měřeních a nárůst šumového pozadí o 8 dB v pěti souvislých minutových oknech. U krátkých dávek pod 12 průchodů se nárůst potvrzuje v další dávce. U průzkumu celého rozsahu musejí souhlasit oba průchody i následující průzkum.
+- Sousední body se slučují. Scanner sleduje polohu a rozsah nálezu a omezuje opakování. Zvýšení závažnosti může vyvolat nové upozornění.
+
+## Kdy scanner zadá AI analýzu
+
+| Spouštěč | Akce |
+|---|---|
+| Každá celá hodina | Po uzavření dat vloží jednu úlohu za předchozí hodinu. Intervaly eviduje v UTC, dashboard zobrazuje Europe/Prague. První hodina smí být částečná. |
+| Potvrzená anomálie | Zadá mimořádnou analýzu. Pravidelný termín zůstane zachován. |
+| Žádost z dashboardu | Zadá analýzu zvoleného pásma a období do 24 hodin, nejvýše tři požadavky za minutu. |
+| Obnovení provozu | Doplní nezpracované intervaly, pro které existují data. Celý interval bez dat označí jako provozní mezeru. |
+
+Scanner vkládá do `/analysis` souhrn, srovnání s předchozím obdobím a dostupnými dny před 1, 2 a 7 dny, kvalitu měření, výběr nálezů a část minulých závěrů. AI nemá plánovač. Spouští `codex exec` v dočasné pracovní složce s vypnutým shellem, vyhledáváním a subagenty, s režimem pouze pro čtení a se schématem JSON. Odpověď obě strany kontrolují. Scanner přijme pouze odpověď odpovídající čekajícímu pokusu. Při chybě nebo vypršení limitu 300 s opakuje úlohu s rostoucí prodlevou od 15 s do jedné hodiny.
+
+Po mimořádné analýze lze provést jediné přeměření na skutečně naměřené frekvenci z daného pásma do hodiny od události. Scanner omezí rozsah na 2 MHz, použije 64 průchodů a krok přibližně 5 kHz. AI může dostat výsledek ke kontrole. Platí společný strop šesti mimořádných analýz a kontrol za klouzavou hodinu. Pravidelné a ruční analýzy mají vlastní pravidla.
+
+## Upozornění a archiv
+
+Výrazný nárůst alespoň o 35 dB, potvrzené zvýšení šumu a závažné provozní poruchy se hlásí lokálně i bez AI. Při ztrátě příjmu se kontroluje doba od posledního měření. Detektor i AI zapisují pravidelný stav. AI může vyžádat upozornění při závažnosti `high` či `critical`. Doručení na plochu vyžaduje otevřený dashboard v bezpečném kontextu a povolení prohlížeče. Na Macu používejte pro oznámení 127.0.0.1. Síťový přístup na všech IPv4 rozhraních je přes HTTP bez hesla. Testovací sestavy zůstávají na 127.0.0.1.
+
+Scanner je jediný zapisovatel do `/data/monitor.db` v režimu SQLite WAL. Uchovává časové intervaly, úlohy, nálezy, odpovědi a uživatelské značky. Podrobné spektrum po průchodech s krokem 1 dB je v `/data/detail` na 24 hodin, minutové souhrny v `/data/minutes` na 30 dní a hodinové souhrny v `/data/hours` na 365 dní. Retence se kontroluje přibližně jednou za hodinu. Hodinový medián je medián minutových mediánů. Maximum zachovává nejsilnější vzorek.
+
+Při poklesu volného místa ve svazku pod 2 GiB se vydá upozornění, pod výchozí 1 GiB nebo při 2400 čekajících dávkách se příjem pozastaví. Volné místo uváděné uvnitř Dockeru se může lišit od místa na fyzickém disku Macu. Adaptér na Macu navíc pozastaví příjem při poklesu volného místa na disku s projektem pod 2 GiB. Provozní data zůstávají oddělena od syntetických testů a původních historických záznamů.

@@ -1,0 +1,31 @@
+# Only check_replay.py uses this override in a disposable, unconnected test.
+services:
+  scanner:
+    restart: "no"
+    environment:
+      SDR_REPLAY: /input.csv
+      SDR_REPLAY_BAND: history
+    volumes:
+      - type: bind
+        source: ${SDR_TEST_CSV:?Missing test CSV}
+        target: /input.csv
+        read_only: true
+        bind:
+          create_host_path: false
+  detector:
+    restart: "no"
+  ai:
+    restart: "no"
+    networks: !reset []
+    network_mode: none
+    environment:
+      CODEX_HOME: /tmp/codex-disconnected
+    volumes: !override
+      - analysis:/analysis
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -m 700 "$$CODEX_HOME"
+        printf '%s\n' offline-test-placeholder | codex login --with-api-key
+        exec python3 -m ai_worker

@@ -1,0 +1,107 @@
+name: sdr
+
+x-config: &config
+  SDR_TIMEZONE: Europe/Prague
+  SDR_SOURCE: ${SDR_SOURCE:-usb}
+  SDR_WINDOW_SECONDS: "${SDR_WINDOW_SECONDS:-60}"
+  SDR_AI_INTERVAL_SECONDS: "${SDR_AI_INTERVAL_SECONDS:-3600}"
+  SDR_AI_TIMEOUT_SECONDS: "${SDR_AI_TIMEOUT_SECONDS:-300}"
+  OPENBLAS_NUM_THREADS: "1"
+
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 30s
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777,size=128m
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 45s
+
+services:
+  scanner:
+    <<: *runtime
+    image: sdr-scanner:latest
+    pull_policy: never
+    build:
+      context: ./docker
+      target: scanner
+    command: ["python", "-m", "scanner"]
+    environment:
+      <<: *config
+      SDR_TRANSPORT: ${SDR_TRANSPORT:-mac}
+      SDR_EXTRA_ANALYSES_PER_HOUR: "${SDR_EXTRA_ANALYSES_PER_HOUR:-6}"
+      SDR_MIN_FREE_MB: "${SDR_MIN_FREE_MB:-1024}"
+      SDR_LISTEN: "0.0.0.0:8680"
+      SDR_DASHBOARD_HOST: "${SDR_DASHBOARD_HOST:-}"
+    ports:
+      - "${SDR_BIND:-0.0.0.0}:${SDR_PORT:-8680}:8680"
+    group_add: ["1000"]
+    volumes:
+      - data:/data
+      - detection:/detection
+      - analysis:/analysis
+    networks: [dashboard]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "probe.py", "scanner"]
+
+  detector:
+    <<: *runtime
+    image: sdr-detector:latest
+    pull_policy: never
+    build:
+      context: ./docker
+      target: detector
+    command: ["python", "-m", "detector"]
+    environment: *config
+    network_mode: none
+    volumes:
+      - detection:/detection
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "probe.py", "detector"]
+
+  ai:
+    <<: *runtime
+    image: sdr-ai:latest
+    pull_policy: never
+    build:
+      context: ./docker
+      target: ai
+    command: ["python3", "-m", "ai_worker"]
+    user: node
+    environment:
+      <<: *config
+      CODEX_HOME: /home/node/.codex
+      SDR_AI_BACKEND: ${SDR_AI_BACKEND:-codex}
+      SDR_AI_MODEL: ${SDR_AI_MODEL:-}
+    volumes:
+      - analysis:/analysis
+      - codex:/home/node/.codex
+    networks: [outbound]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python3", "probe.py", "ai"]
+
+networks:
+  dashboard: {}
+  outbound: {}
+
+volumes:
+  data: {}
+  detection: {}
+  analysis: {}
+  codex: {}
