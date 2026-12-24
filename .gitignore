@@ -17,6 +17,8 @@ auth.json
 *.csv
 *.parquet
 *.iq
+*.cs8
+*.raw
 *.npz
 *.db
 *.db-wal

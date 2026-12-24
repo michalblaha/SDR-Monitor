@@ -147,6 +147,7 @@ function route() {
   document.querySelectorAll("main>section").forEach((e) => (e.hidden = e.id !== tab));
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.hash === "#" + tab));
   if (tab === "monitor" && statusData) {
+    if (target === "edge433") showEdge433();
     historyAt = 0;
     updatePlot();
     draw();
@@ -157,6 +158,7 @@ function route() {
 function changeBand(key) {
   if (!statusData) return;
   band = key;
+  $("edge433").hidden = key !== "ism433";
   const b = getBand();
   lo = b.low;
   hi = b.high;
@@ -204,7 +206,14 @@ function makeBands() {
     $("scope").append(new Option(names[b.key], b.key));
   }
   changeBand(getBand() ? band : statusData.bands[0].key);
+  if (location.hash === "#edge433") showEdge433();
 }
+function showEdge433() {
+  if (!statusData?.bands.some((b) => b.key === "ism433")) return;
+  if (band !== "ism433") changeBand("ism433");
+  zoom(440.5 - 439.704, (440.5 + 439.704) / 2);
+}
+$("edge433").onclick = showEdge433;
 function lastKnown(x) {
   return statusData.labels.find((l) => Math.abs(l.hz / 1e6 - x) < Math.max(0.0005, (hi - lo) / 400));
 }
@@ -289,8 +298,9 @@ function makeCard(event) {
     card.append(
       row(
         button("Analyzovat IQ", () => askIQ(event), "chat-link"),
-        text("span", "IQ v paměti nejdéle do " + clock(event.iq.expires, true), "caption"),
+        text("span", "IQ nejdéle do " + clock(event.iq.expires, true), "caption"),
       ),
+      rawLinks(event.iq),
     );
   }
   if (v.job) {
@@ -448,7 +458,7 @@ function render() {
     d.iq?.buffer_bytes || d.iq?.events
       ? "Události s IQ · " +
         d.iq.events +
-        " · paměť " +
+        " · disk " +
         fmt(d.iq.bytes / 2 ** 20, 2) +
         " / " +
         fmt(d.iq.limit_bytes / 2 ** 20, 0) +
@@ -469,7 +479,7 @@ function render() {
     "-" +
     (onlyAlerts ? d.alerts : d.events)
       .filter((e) => e.iq)
-      .map((e) => e.id)
+      .map((e) => e.id + ":" + e.iq.bytes)
       .join();
   if (newKey !== notificationKey) {
     notificationKey = newKey;

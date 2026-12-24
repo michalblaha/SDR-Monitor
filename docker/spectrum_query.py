@@ -54,8 +54,17 @@ def plan(store, snapshot, requested):
     start, end = snapshot["from_utc"], snapshot["to_utc_exclusive"]
     for low, high in requested:
         # A single frequency is often covered by three bands with very different FFT steps.
-        for m in sorted(snapshot["measurements"], key=lambda r: r["resolution_hz"]):
+        # A wider replacement profile can have the same FFT step as the old one.
+        for m in sorted(
+            snapshot["measurements"],
+            key=lambda r: (r["resolution_hz"], -r.get("last_window_utc", 0)),
+        ):
             band = BANDS.get(m["band"], HISTORY)
+            signature = m["profile"].rsplit("-", 2)
+            if len(signature) == 3 and signature[1].isdigit() and signature[2].isdigit():
+                origin, bins = map(int, signature[1:])
+                if high > origin + bins * m["resolution_hz"]:
+                    continue
             if band.low * MHZ <= low < band.high * MHZ and high <= band.high * MHZ:
                 break
         else:

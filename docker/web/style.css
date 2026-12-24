@@ -1116,3 +1116,16 @@ body:has(#chat[open]) {
     bottom: 8px;
   }
 }
+
+.raw-entry, .raw-files {
+  margin: 8px 0;
+  color: var(--mint);
+  font-size: 12px;
+}
+.raw-entry summary { cursor: pointer; }
+.raw-entry textarea { margin-top: 8px; width: 100%; }
+.raw-entry p, .raw-files span { color: var(--text); }
+.raw-files .row { flex-wrap: wrap; margin-top: 6px; gap: 6px; }
+.raw-files code, .raw-path { overflow-wrap: anywhere; user-select: all; }
+.raw-files a { margin-left: auto; color: var(--mint); }
+.raw-path { font-family: monospace; font-size: 12px; }

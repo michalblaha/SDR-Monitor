@@ -109,6 +109,10 @@ def test_binary_non_contiguous_blocks_and_bad_payload():
     data["hi"] = data["lo"] + 5_000_000
     data["db"] = np.arange(-88, -80)[:, None]
     result = parse_binary(data.tobytes(), bands)
+    a, p = result["ism433"]
+    assert 440.49e6 < a[-1] < 440.5e6 and p[0, -1] == -87
+    assert sweep_request(bands)["ranges"][0] == [430, 441]
+    validate_request(sweep_request(bands))
     a, p = result["ism868"]
     assert p[0, 0] == -84 and p[0, -1] == -82 and a[-1] < 870e6
     with pytest.raises(ValueError):

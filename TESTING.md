@@ -112,3 +112,10 @@ python tests/check_hour.py
 `check_archive.py` vyžaduje uzavřenou hodinu s uloženým hodinovým souhrnem, dokončenou analýzou a dostupnými detailními daty. Ověří všechny frekvenční body proti podrobnému záznamu, hodinová maxima, počty průchodů a vstup do Codexu. U první zkrácené hodiny prošlo ověření všech 141 záznamů za pásmo a minutu, dohromady 50 364 průchodů jednotlivými pásmy.
 
 `tests/check_usb.py` je diagnostika pro samostatný testovací kontejner s volným přijímačem. Současný přístup dvou programů k témuž HackRF může narušit měření.
+
+## Ověření v1.3.0
+
+- `python -m pytest -q` zahrnuje obnovu IQ po restartu, vypršení platnosti při odstávce, nedostatek místa, odmítnutí nepovolených cest, parametry výpočtu z AI a změnu rozsahu v průběhu historie.
+- `python -m pytest -q tests/check_iq.py` kontroluje také shodu stažených bajtů a metadat, zadání cesty v chatu a odmítnutí stahování po odstranění záznamu.
+- Na HackRF s adaptérem pro macOS byl při izolované kontrole ověřen příjem 32 000 000 bajtů za dvě sekundy vzorkování a opětovné načtení obou druhů záznamu. Živý výřez 439,704–440,500 MHz obsahoval 80 bodů na průchod. Předchozí tabulky uvádějí historická měření s původní horní mezí 440 MHz.
+- V oddělené sestavě s testovací AI prošly obě fáze výpočtu pro importovaný soubor v novém i navazujícím dotazu. Při samostatném testu se skutečným Codexem nad syntetickým tónem byla ověřena volba frekvenčního výřezu, FFT i vyhodnocení maxima.

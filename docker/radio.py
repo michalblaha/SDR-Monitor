@@ -2,6 +2,7 @@
 
 import csv
 import logging
+import math
 import os
 import queue
 import shutil
@@ -25,7 +26,7 @@ MHZ = 1_000_000
 class Band:
     key: str
     low: int
-    high: int
+    high: float
     resolution: int
     sweeps: int
     period: int
@@ -45,7 +46,7 @@ class Band:
 BANDS = {
     b.key: b
     for b in (
-        Band("ism433", 430, 440, 10000, 32, 2),
+        Band("ism433", 430, 440.5, 10000, 32, 2),
         Band("ism868", 863, 870, 10000, 32, 2),
         Band("vhf", 30, 1000, 50000, 5, 60),
         Band("wifi24", 2400, 2500, 100000, 10, 60),
@@ -66,7 +67,7 @@ def command(bands):
     for band in bands:
         if not (1 <= band.low < band.high <= 6000):
             raise ValueError("Rozsah mimo HackRF")
-        args += ["-f", f"{band.low}:{band.high}"]
+        args += ["-f", f"{band.low}:{math.ceil(band.high)}"]
     return args + ["-w", str(bands[0].resolution), "-N", str(bands[0].sweeps)]
 
 
@@ -114,7 +115,8 @@ def parse_binary(raw, bands, selected=None):
 
 def sweep_request(bands):
     return {
-        "ranges": [[b.low, b.high] for b in bands],
+        # USB accepts whole MHz. parse_binary trims the result to the configured axis.
+        "ranges": [[b.low, math.ceil(b.high)] for b in bands],
         "sweeps": bands[0].sweeps,
         "samples": 4 * bands[0].bins_in_block,
         "lna": LNA,
@@ -170,7 +172,7 @@ def hardware(bands):
 def csv_frames(path, band):
     """Reconstruct complete historical sweeps using original times, not row order."""
     blocks = {}
-    expected = list(range(band.low * MHZ, band.high * MHZ, 5 * MHZ))
+    expected = list(range(band.low * MHZ, round(band.high * MHZ), 5 * MHZ))
     when = axis = None
     with Path(path).open(newline="") as src:
         for cols in csv.reader(src, skipinitialspace=True):
@@ -254,6 +256,7 @@ class Receiver(threading.Thread):
             "transport": self.transport if SOURCE == "usb" else SOURCE,
         }
         self.requests = queue.Queue(maxsize=1)
+        self.bursts = queue.Queue(maxsize=4)
         self.results = queue.Queue()
         self.lock = threading.Lock()
 
@@ -351,6 +354,31 @@ class Receiver(threading.Thread):
         except Exception as exc:
             self.results.put((job, {"error": str(exc)[:300]}))
 
+    def request_burst(self, key, freq):
+        if SOURCE == "usb" and self.transport in ("mac", "direct") and freq and self.iq:
+            try:
+                self.bursts.put_nowait((key, freq, time.monotonic()))
+            except queue.Full:
+                logging.warning("Plná fronta záznamů IQ, událost %s má jen průchody", key)
+
+    def capture_burst(self):
+        from device import receive
+
+        key, freq, queued = self.bursts.get_nowait()
+        if time.monotonic() - queued > 20 or not self.iq.info(key):
+            return
+        # Keep the target away from the zero-frequency spur.
+        center = round(freq * MHZ) + (MHZ if freq < 5999 else -MHZ)
+        request = dict(center_hz=center, lna=LNA, vga=VGA)
+        try:
+            self.check_storage()
+            begin = time.time()
+            raw = self.adapter.capture(request) if self.adapter else receive(request)
+            self.iq.record(key, center, begin, time.time(), raw)
+            logging.info("Souvislý záznam IQ · událost %s · %d B", key, len(raw))
+        except Exception:
+            logging.exception("Nelze uložit souvislý záznam IQ %s", key)
+
     def run(self):
         if SOURCE == "replay":
             try:
@@ -361,7 +389,12 @@ class Receiver(threading.Thread):
             return
         groups = [("ism433", "ism868"), ("vhf",), ("wifi24",), ("wifi5",), ("wide",)]
         due = {g: 0.0 for g in groups}
+        burst_allowed = True
         while not self.stop_event.is_set():
+            if burst_allowed and not self.bursts.empty():
+                self.capture_burst()
+                burst_allowed = False
+                continue
             if not self.requests.empty():
                 self.rescan(*self.requests.get())
                 continue
@@ -378,6 +411,7 @@ class Receiver(threading.Thread):
                 begin = time.time()
                 captures = {} if self.iq is not None else None
                 frames = self.capture(bands, captures)
+                burst_allowed = True
                 end = time.time()
                 for b in bands:
                     axis, values = frames[b.key]

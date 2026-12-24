@@ -40,7 +40,7 @@ def turns(db, key, limit, before=2**63 - 1):
     ).fetchall()
 
 
-def check_previous(db, root, previous_id, question, iq_event_id=None):
+def check_previous(db, root, previous_id, question, iq_event_id=None, raw_paths=None):
     """Serialize replies to one analysis, including concurrent submissions from another tab."""
     last = next(iter(turns(db, root["id"], 1)), root)
     if last["id"] != previous_id:
@@ -50,6 +50,7 @@ def check_previous(db, root, previous_id, question, iq_event_id=None):
             and data["previous_id"] == previous_id
             and data["question"] == question
             and data.get("iq_summary", {}).get("event_id") == iq_event_id
+            and data.get("raw_paths", []) == (raw_paths or [])
         ):
             return last["id"]  # An identical request can safely be retried after a network error.
         raise ValueError("Chat se mezitím změnil. Před odesláním si přečtěte poslední odpověď.")
@@ -92,6 +93,8 @@ def thread(store, key, before=2**63 - 1):
             },
             "question": data.get("question"),
             "iq_summary": data.get("iq_summary"),
+            "raw_sources": data.get("raw_sources", []),
+            "raw_result": data.get("raw_result"),
             "frequency_data": data.get("frequency_data", []),
             "result": json.loads(row["result"]) if row["result"] else None,
         }
@@ -141,9 +144,27 @@ def model_input(db, job):
         if last:
             data["frequency_data"] = json.loads(last[0])
     base.update(kind="chat", question=data["question"], conversation=context)
+    base.pop("raw_paths", None)
+    if "raw_sources" in data:
+        base.pop("raw_result", None)
+        base.pop("iq_summary", None)
+        base["raw_sources"] = data["raw_sources"]
+        if "raw_result" in data:
+            base["raw_result"] = data["raw_result"]
+    else:
+        for row in previous[:CONTEXT_TURNS]:
+            last_raw = json.loads(row["input"])
+            if "raw_result" in last_raw:
+                base["raw_result"] = last_raw["raw_result"]
+                base["raw_sources"] = last_raw["raw_sources"]
+                break
+        if "raw_result" in base:
+            base["raw_from_history"] = True
+        else:
+            base.pop("raw_sources", None)
     if "iq_summary" in data:
         base["iq_summary"] = data["iq_summary"]
-    else:
+    elif "raw_sources" not in data:
         # A follow-up can refer to an earlier calculation without opening the raw recording again.
         for row in previous[:CONTEXT_TURNS]:
             if summary := json.loads(row["input"]).get("iq_summary"):

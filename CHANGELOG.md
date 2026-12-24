@@ -2,6 +2,13 @@
 
 Změny jsou řazené od nejnovějších. Data odpovídají místnímu času v Praze.
 
+## v1.3.0 · 2026-12-24 · Archiv RAW IQ, vlastní soubory a širší pásmo 433 MHz
+
+- Scanner ukládá průchody při anomálii do svazku `sdr_iq`. U nálezu s konkrétní frekvencí navíc zkusí po detekci zachytit dvě sekundy souvislého signálu. Běžné skenování během tohoto příjmu krátce čeká.
+- V **Událostech** lze stáhnout soubory cs8 a metadata. Dostupnost končí nejpozději za 48 hodin. Při zaplnění 8 GiB vzorků se odstraní nejstarší záznamy. Po odstávce se archiv uklidí před spuštěním webu. Staré vzorky držené pouze v RAM se při aktualizaci ztratí.
+- Nová otázka i pokračování chatu přijímají až čtyři cesty v textu nebo v poli **Připojit soubory RAW**. AI vybere parametry výpočtu, který scanner provede nad přiloženými soubory. [Návod](README.md) popisuje také import vlastních nahrávek.
+- Profil 433 MHz nově sahá do 440,500 MHz. Přibyl přímý výběr 439,704–440,500 MHz. Staré průchody končící na 440 MHz se neroztahují přes nové frekvence.
+
 ## v1.2.1 · 2026-12-24 · Verzování změn
 
 - [Pokyny k údržbě](AGENTS.md) vyžadují pro každý commit novou verzi, odpovídající Git tag a záznam s číslem verze a datem.

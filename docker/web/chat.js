@@ -81,8 +81,10 @@ $("request").onsubmit = async (e) => {
       start,
       end,
       question,
+      raw_paths: $("request-raw").value.trim(),
     });
     $("question").value = "";
+    $("request-raw").value = "";
     if ($("manual").open) {
       $("manual").close();
       if (question) openChat(job.id);
@@ -102,8 +104,24 @@ $("request").onsubmit = async (e) => {
   }
 };
 
+function rawLinks(iq) {
+  const links = text("div", "", "raw-files");
+  if (!iq.files) return links;
+  for (const path of [...iq.files, "/iq/" + iq.id + "/meta.json"]) {
+    const label = path.endsWith("capture.cs8") ? "Po detekci · 2 s" :
+      path.endsWith("sweep.cs8") ? "Průchody" : "Metadata";
+    const link = text("a", "Stáhnout", "link");
+    link.href = path;
+    link.download = "";
+    link.setAttribute("aria-label", "Stáhnout " + path);
+    links.append(row(text("span",label), text("code",path), link));
+  }
+  return links;
+}
+
 function askIQ(event) {
   const iq = event.iq;
+  $("iq-files").replaceChildren(rawLinks(iq));
   $("iq-source").textContent = event.message + " · " + period(iq.start, iq.end);
   $("iq-coverage").textContent =
     "Uloženo " +
@@ -201,6 +219,8 @@ function showChat(id) {
   $("older-replies").hidden = $("starters").hidden = true;
   $("chat-iq-label").hidden = true;
   $("chat-iq").replaceChildren();
+  $("chat-raw").value = "";
+  $("chat-raw").closest("details").open = false;
   $("followup").value = drafts.get(id) || "";
   formError("chat-error");
   updateComposer();
@@ -262,6 +282,9 @@ function chatTurn(item, original) {
   if (item.question) {
     const prompt = text("div", "", "user-message");
     prompt.append(text("time", "Dotaz · " + clock(item.created, true)), text("p", item.question));
+    for (const source of item.raw_sources || []) {
+      prompt.append(text("p",source.path,"raw-path"));
+    }
     container.append(prompt);
   }
   const reply = text("div", "", "answer-message");
@@ -282,6 +305,20 @@ function chatTurn(item, original) {
     reply.append(status);
   }
   if (item.iq_summary) reply.append(iqDetails(item.iq_summary));
+  if (item.raw_result) {
+    const raw = text("details","","measured");
+    raw.append(text("summary","Výpočet z RAW · " + item.raw_result.files.length + " souborů"));
+    for (const result of item.raw_result.files) {
+      raw.append(text("strong",result.path,"raw-path"));
+      if (result.error) raw.append(text("p",result.error));
+      else if (result.fft) {
+        raw.append(text("p","FFT " + result.fft + " · krok " + fmt(result.step_hz,1) + " Hz · " + result.fft_count + " bloků"));
+        for (const [hz,level] of result.peaks_hz_dbfs)
+          raw.append(text("p",mhz(hz/1e6)+" MHz · "+fmt(level,2)+" dBFS"));
+      } else raw.append(text("p",mhz(result.measured_mhz)+" MHz · "+result.sweeps+" průchodů · maximum "+db(result.peak_db)));
+    }
+    reply.append(raw);
+  }
   if (item.frequency_data.length) reply.append(measurementDetails(item.frequency_data));
   if (item.result) reply.append(resultDetails(item));
   for (const detail of reply.querySelectorAll("details")) {
@@ -299,7 +336,7 @@ function renderChat(chat, data, older) {
   if (initial) {
     $("chat-kind").textContent = kinds[data.kind].toUpperCase();
     const n = data.bands.length;
-    const scope = n === 1 ? names[data.bands[0]] : n + (n > 1 && n <= 4 ? " pásma" : " pásem");
+    const scope = !n ? "RAW" : n === 1 ? names[data.bands[0]] : n + (n <= 4 ? " pásma" : " pásem");
     $("chat-scope").textContent = scope + " · " + period(data.start, data.end);
   }
   if (initial || older) $("older-replies").hidden = !data.has_older;
@@ -405,8 +442,12 @@ $("chat-form").onsubmit = async (e) => {
       previous_id: chat.last.id,
       question: $("followup").value.trim(),
       iq_event_id: Number($("chat-iq").value) || null,
+      raw_paths: $("chat-raw").value.trim(),
     });
-    if (activeChat === chat) $("chat-iq").value = "";
+    if (activeChat === chat) {
+      $("chat-iq").value = $("chat-raw").value = "";
+      $("chat-raw").closest("details").open = false;
+    }
     drafts.delete(chat.id);
     if (activeChat === chat) $("followup").value = "";
     refresh();

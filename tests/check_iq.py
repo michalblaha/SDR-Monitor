@@ -39,6 +39,17 @@ def test_iq_in_browser(app, monkeypatch):
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{server.server_port}/#events")
+            with page.expect_download() as downloaded:
+                page.locator('#events-list a[href="/iq/1/sweep.cs8"]').click()
+            assert (
+                downloaded.value.path().read_bytes() == (app.store.iq.root / "1/sweep.cs8").read_bytes()
+            )
+            assert (
+                page.request.get(f"http://127.0.0.1:{server.server_port}/iq/1/meta.json").json()[
+                    "sweeps"
+                ]
+                == 3
+            )
             page.get_by_role("button", name="Analyzovat IQ").click()
             expect(page.locator("#iq-coverage")).to_contain_text("3 z 3")
             assert not app.store.rows("SELECT * FROM jobs")
@@ -53,16 +64,22 @@ def test_iq_in_browser(app, monkeypatch):
             page.locator("#chat-original .measured summary").first.click()
             expect(page.locator("#chat-original .measured")).to_contain_text("percentil")
             page.select_option("#chat-iq", "1")
+            page.locator("#chat-form .raw-entry summary").click()
+            page.fill("#chat-raw", "/iq/1/sweep.cs8")
             page.fill("#followup", "Porovnej výkon mezi průchody.")
             page.click("#chat-send")
             expect(page.locator("#chat-replies")).to_contain_text("Rozbor IQ")
             with app.store.lock:
                 job = send(app, int(time.time()))
                 assert job["input"]["iq_summary"]["event_id"] == 1
+                assert job["input"]["raw_sources"][0]["path"] == "/iq/1/sweep.cs8"
                 assert not job["input"].get("iq_summary_from_history")
                 answer(app, job, int(time.time()))
                 app.store.iq.expire(stamp + 48 * 3600)
             page.reload()
+            assert (
+                page.request.get(f"http://127.0.0.1:{server.server_port}/iq/1/sweep.cs8").status == 404
+            )
             expect(page.locator("#chat-replies")).to_contain_text("Rozbor IQ")
             expect(page.locator("#chat-iq-label")).to_be_hidden()
             assert page.locator("#chat").evaluate("(e)=>e.scrollWidth<=e.clientWidth")

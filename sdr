@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 PATH="$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:$PATH"
 export PATH
 export SDR_DASHBOARD_HOST="${SDR_DASHBOARD_HOST:-$(hostname)}"
-mkdir -p .run
+mkdir -p .run/iq-import
 
 stack() {
     if [ "$(uname -s)" = Darwin ]; then
@@ -105,6 +105,7 @@ case "${1:-status}" in
             docker desktop start --timeout 120
         fi
         stack up --build -d
+        bridge_stop
         bridge_start
         dashboard_links
         wait_for_rx

@@ -49,6 +49,7 @@
             <div class="toolbar">
               <div>
                 <h2 id="extent">863–870 MHz</h2>
+                <button class="link" id="edge433" hidden>439,704–440,500 MHz</button>
                 <p class="caption" id="updated">Čekám na vzorky</p>
               </div>
               <div class="zoom">
@@ -201,6 +202,11 @@
           placeholder="Např. Co se změnilo na 868,3 MHz oproti předchozí hodině?"
         ></textarea>
         <button type="button" class="link" id="ask-frequency" hidden></button>
+        <details class="raw-entry">
+          <summary>Připojit soubory RAW</summary>
+          <textarea id="request-raw" rows="2" maxlength="512" aria-label="Cesty RAW" placeholder="/iq/123/capture.cs8"></textarea>
+          <p>Nejvýše čtyři cesty, každá na vlastním řádku. Lze je vložit i do otázky. Vlastní soubory z adresáře .run/iq-import mají cestu /imports/název.cs8 a vyžadují metadata .cs8.json.</p>
+        </details>
         <p>Bez otázky dostanete přehled změn v pásmu. Na každou odpověď můžete navázat v chatu.</p>
         <p class="caption shared">Dotazy zpracuje Codex. Chat vidí všichni s přístupem k monitoru.</p>
         <p class="form-error" id="request-error" role="alert" hidden></p>
@@ -215,12 +221,13 @@
         <h2 id="iq-title">Analýza signálu z IQ</h2>
         <p id="iq-source" class="text"></p>
         <p id="iq-coverage"></p>
+        <div id="iq-files"></div>
         <label
           >Otázka k události<textarea id="iq-question" rows="4" required maxlength="1200"></textarea>
         </label>
         <p class="caption">
-          Scanner spočítá charakteristiky z krátkých úseků původního signálu. Codex dostane jen číselné
-          výsledky a otázku. Chat je sdílený.
+          AI vybere parametry rozboru připojených souborů. Scanner provede výpočet místně.
+          Souvislý záznam vzniká až po detekci. Chat je sdílený.
         </p>
         <p class="form-error" id="iq-error" role="alert" hidden></p>
         <div class="actions">
@@ -250,6 +257,11 @@
           >Připojit rozbor IQ z události
           <select id="chat-iq"></select>
         </label>
+        <details class="raw-entry">
+          <summary>Připojit soubory RAW</summary>
+          <textarea id="chat-raw" rows="2" maxlength="512" aria-label="Cesty RAW v chatu" placeholder="/iq/123/capture.cs8"></textarea>
+          <p>Až čtyři cesty z /iq/ nebo /imports/, každá na vlastním řádku. Cestu můžete napsat i do otázky. Bez výběru se použijí jen dřívější výsledky.</p>
+        </details>
         <div class="starters" id="starters" hidden>
           <button type="button">Co nejvíc vybočuje?</button>
           <button type="button">Porovnej s předchozím obdobím.</button>

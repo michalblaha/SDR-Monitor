@@ -1,6 +1,7 @@
 """Known IQ bursts exercise the live USB format without opening the real receiver."""
 
 import json
+import math
 from types import SimpleNamespace
 
 import conversation
@@ -18,7 +19,7 @@ def burst(key="ism868", edge=1, bin_index=42, amplitude=64):
     n = 4 * band.bins_in_block
     starts = [
         (band.low + step + phase) * radio.MHZ
-        for step in range(0, band.high - band.low, 20)
+        for step in range(0, math.ceil(band.high - band.low), 20)
         for phase in (0, 5)
     ]
     blocks = np.zeros(len(starts) * 3, dtype=[("magic", "<u2"), ("start", "<u8"), ("iq", "i1", (n, 2))])
@@ -43,9 +44,11 @@ def clock(monkeypatch):
     return state
 
 
-@pytest.mark.parametrize("key,edge", [("ism868", 0), ("ism868", 1), ("vhf", 2), ("vhf", 3)])
-def test_exact_interleaved_block_and_window(key, edge, clock):
-    cache = event_iq.IQArchive()
+@pytest.mark.parametrize(
+    "key,edge", [("ism868", 0), ("ism868", 1), ("vhf", 2), ("vhf", 3), ("ism433", 2)]
+)
+def test_exact_interleaved_block_and_window(key, edge, clock, tmp_path):
+    cache = event_iq.IQArchive(tmp_path)
     parts, f, power = burst(key, edge)
     other, _, _ = burst(key, edge, amplitude=12)
     cache.remember(key, T - 5, T - 4, other)
@@ -133,8 +136,8 @@ def test_chat_scope_and_explicit_selection(app, clock):
     assert "iq_summary_from_history" not in packet
 
 
-def test_bounds_noise_and_unavailable_data(clock, monkeypatch):
-    cache = event_iq.IQArchive()
+def test_bounds_noise_and_unavailable_data(clock, monkeypatch, tmp_path):
+    cache = event_iq.IQArchive(tmp_path)
     parts, f, power = burst()
     report = dict(start=T, end=T + 60, band="ism868", sweeps=3)
     noise = dict(kind="noise", frequency_mhz=None)

@@ -45,12 +45,16 @@ services:
       SDR_EXTRA_ANALYSES_PER_HOUR: "${SDR_EXTRA_ANALYSES_PER_HOUR:-6}"
       SDR_MIN_FREE_MB: "${SDR_MIN_FREE_MB:-1024}"
       SDR_LISTEN: "0.0.0.0:8680"
+      SDR_IQ_DIR: /iq
+      SDR_IQ_IMPORT: /imports
       SDR_DASHBOARD_HOST: "${SDR_DASHBOARD_HOST:-}"
     ports:
       - "${SDR_BIND:-0.0.0.0}:${SDR_PORT:-8680}:8680"
     group_add: ["1000"]
     volumes:
       - data:/data
+      - iq:/iq
+      - ./.run/iq-import:/imports:ro
       - detection:/detection
       - analysis:/analysis
     networks: [dashboard]
@@ -102,6 +106,7 @@ networks:
 
 volumes:
   data: {}
+  iq: {}
   detection: {}
   analysis: {}
   codex: {}

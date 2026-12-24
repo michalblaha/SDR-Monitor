@@ -1,5 +1,9 @@
-"""Short pre-trigger buffer and scanner-only, expiring IQ captures. No samples on disk."""
+"""Short RAM buffer plus a single-writer archive of expiring IQ files."""
 
+import logging
+import os
+import shutil
+import stat
 import threading
 import time
 from collections import defaultdict, deque
@@ -7,8 +11,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from common import WINDOW, ZONE, slots
-from radio import BANDS, MHZ, fft_db
+from common import WINDOW, ZONE, publish, read_json, slots, write_json
+from device import IQ_BYTES, IQ_RATE
+from radio import BANDS, LNA, MHZ, MIN_FREE, VGA, fft_db
 
 LOCAL = ZoneInfo(ZONE)
 LIFETIME = 48 * 3600
@@ -16,20 +21,72 @@ LIFETIME = 48 * 3600
 MARGIN = 60
 BUFFER_SECONDS = max(180, WINDOW + 90)
 BUFFER_LIMIT = 96 * 1024**2
-ARCHIVE_LIMIT = 1024**3
+ARCHIVE_LIMIT = 8 * 1024**3
 
 
 class IQArchive:
-    def __init__(self):
+    def __init__(self, root, imports=None):
+        self.root = root
+        self.imports = imports
+        root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.pending = deque()
         self.buffer_bytes = 0
         self.saved = {}
         self.used = 0
+        self.restore()
+
+    def restore(self):
+        for folder in self.root.iterdir():
+            if not folder.name.isdecimal() or folder.is_symlink() or not folder.is_dir():
+                continue
+            try:
+                meta = read_json(folder / "meta.json")
+                if not meta or meta["expires"] <= time.time():
+                    shutil.rmtree(folder)
+                    continue
+                key = int(folder.name)
+                if (
+                    meta["id"] != key
+                    or meta["expires"] > meta["start"] + LIFETIME
+                    or meta["band"] not in BANDS
+                    or not 0 < meta["bytes"] <= ARCHIVE_LIMIT
+                ):
+                    raise ValueError()
+                for path in folder.glob(".part-*"):
+                    path.unlink()
+                if "capture" not in meta:
+                    (folder / "capture.cs8").unlink(missing_ok=True)
+                for name, length in [
+                    ("sweep.cs8", meta["sweep_bytes"]),
+                    ("capture.cs8", meta["bytes"] - meta["sweep_bytes"]),
+                ]:
+                    if length:
+                        file = (folder / name).lstat()
+                        if not stat.S_ISREG(file.st_mode) or file.st_size != length:
+                            raise ValueError()
+                self.saved[key] = meta
+                self.used += meta["bytes"]
+            except (ValueError, KeyError, TypeError, OSError):
+                logging.warning("Neúplný archiv IQ %s", folder.name)
+                shutil.rmtree(folder)
+        self.reserve(0)
+
+    def reserve(self, size, keep=None):
+        while self.used + size > ARCHIVE_LIMIT:
+            candidates = [k for k in self.saved if k != keep]
+            if not candidates:
+                raise OSError("Kapacita archivu IQ vyčerpána")
+            self._discard_event(min(candidates, key=lambda k: self.saved[k]["expires"]))
+        if size and shutil.disk_usage(self.root).free < MIN_FREE + size:
+            raise OSError("Nedostatek místa pro IQ")
 
     def cleanup(self, stop):
         while not stop.wait(5):
-            self.expire(time.time())
+            try:
+                self.expire(time.time())
+            except OSError:
+                logging.exception("Nelze odstranit prošlé IQ")
 
     def status(self):
         with self.lock:
@@ -47,14 +104,16 @@ class IQArchive:
         self.buffer_bytes -= iq.nbytes + side.nbytes
 
     def _discard_event(self, key):
-        info, _ = self.saved.pop(key)
-        self.used -= info["bytes"]
+        folder = self.root / str(key)
+        if folder.exists():
+            shutil.rmtree(folder)
+        self.used -= self.saved.pop(key)["bytes"]
 
     def expire(self, now):
         with self.lock:
             while self.pending and self.pending[0][1] <= now - BUFFER_SECONDS:
                 self._discard_frame()
-            for key in [k for k, (meta, _) in self.saved.items() if meta["expires"] <= now]:
+            for key in [k for k, meta in self.saved.items() if meta["expires"] <= now]:
                 self._discard_event(key)
 
     def remember(self, band, begin, end, parts):
@@ -93,11 +152,10 @@ class IQArchive:
             if not frames or stop <= first:
                 return
             expires = int(min(start, frames[0][0])) + LIFETIME - MARGIN
-            size = sum(x.nbytes + y.nbytes for _, _, x, y in frames)
+            size = sum(x.nbytes for _, _, x, _ in frames)
             if size > ARCHIVE_LIMIT or expires <= now:
                 return
-            while self.used + size > ARCHIVE_LIMIT:
-                self._discard_event(min(self.saved, key=lambda k: self.saved[k][0]["expires"]))
+            self.reserve(size)
             meta = dict(
                 id=event_id,
                 band=band.key,
@@ -113,35 +171,134 @@ class IQArchive:
                 left=int(left),
                 right=int(right),
             )
-            self.saved[event_id] = (meta, frames)
+            folder = self.root / str(event_id)
+            sides = frames[0][3][0]
+            meta.update(
+                format="cs8",
+                lna_db=LNA,
+                vga_db=VGA,
+                sweep_bytes=size,
+                sweep_rate_hz=20 * MHZ,
+                samples_per_block=4 * width,
+                slice_start_hz=(band.low + first * 5) * MHZ,
+                fft_quarters=sides.tolist(),
+                block_centers_hz=[
+                    int((band.low + (first + i) * 5 + 7.5 - 10 * int(side)) * MHZ)
+                    for i, side in enumerate(sides)
+                ],
+                acquisitions=[[a, b, len(x)] for a, b, x, _ in frames],
+            )
+            try:
+                with publish(folder / "sweep.cs8") as file:
+                    for _, _, x, y in frames:
+                        if not np.all(y == sides):
+                            raise ValueError("Nesouhlasí poloha FFT")
+                        file.write(x.tobytes())
+                write_json(folder / "meta.json", meta)
+            except Exception:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+            self.saved[event_id] = meta
             self.used += size
+
+    def record(self, key, center, begin, end, samples):
+        if len(samples) != IQ_BYTES:
+            raise ValueError("Neúplný souvislý záznam IQ")
+        with self.lock:
+            if not self.info(key) or "capture" in self.saved[key]:
+                return
+            self.reserve(len(samples), keep=key)
+            folder = self.root / str(key)
+            meta = dict(self.saved[key])
+            meta["capture"] = dict(
+                center_hz=center,
+                sample_rate_hz=IQ_RATE,
+                request_utc=begin,
+                received_utc=end,
+                samples=len(samples) // 2,
+            )
+            meta["bytes"] += len(samples)
+            with publish(folder / "capture.cs8") as file:
+                file.write(samples)
+            try:
+                write_json(folder / "meta.json", meta)
+            except OSError:
+                (folder / "capture.cs8").unlink(missing_ok=True)
+                raise
+            self.saved[key] = meta
+            self.used += len(samples)
 
     def info(self, key, now=None):
         with self.lock:
-            pair = self.saved.get(key)
-            if not pair or pair[0]["expires"] <= (time.time() if now is None else now):
+            m = self.saved.get(key)
+            if not m or m["expires"] <= (time.time() if now is None else now):
                 return None
-            return dict(pair[0])
+            files = [f"/iq/{key}/sweep.cs8"]
+            if "capture" in m:
+                files.append(f"/iq/{key}/capture.cs8")
+            return {
+                k: v
+                for k, v in m.items()
+                if k not in ("acquisitions", "fft_quarters", "block_centers_hz")
+            } | {"files": files}
 
     def options(self, start, end, bands):
         now = time.time()
         with self.lock:
             return [
-                dict(m)
-                for m, _ in reversed(self.saved.values())
+                self.info(m["id"], now)
+                for m in reversed(self.saved.values())
                 if m["expires"] > now and m["band"] in bands and start <= m["start"] and m["end"] <= end
             ]
+
+    def open_file(self, key, name):
+        with self.lock:
+            meta = self.info(key)
+            if (
+                not meta
+                or name not in ("meta.json", "sweep.cs8", "capture.cs8")
+                or (name == "capture.cs8" and "capture" not in meta)
+            ):
+                raise ValueError("IQ záznam už není dostupný.")
+            folder = self.root / str(key)
+            if folder.is_symlink():
+                raise ValueError("Neplatná cesta IQ.")
+            return open_regular(folder / name)
+
+    def frames(self, key):
+        with self.lock:
+            with self.open_file(key, "sweep.cs8") as file:
+                m = self.saved[key]
+                raw = file.read(m["sweep_bytes"] + 1)
+            sides = np.array(m["fft_quarters"], dtype="uint8")
+            iq = np.frombuffer(raw, "i1").reshape(m["sweeps"], len(sides), m["samples_per_block"], 2)
+            frames = []
+            j = 0
+            for begin, end, n in m["acquisitions"]:
+                frames.append((begin, end, iq[j : j + n], np.broadcast_to(sides, (n, len(sides)))))
+                j += n
+            return frames
 
     def analyze(self, key):
         with self.lock:
             info = self.info(key)
-            if not info:
-                raise ValueError("IQ záznam už není dostupný.")
-            frames = self.saved[key][1]
+            frames = self.frames(key)
         result = describe(info, frames)
         if not self.info(key):
             raise ValueError("Platnost IQ záznamu skončila.")
         return result
+
+
+def open_regular(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as err:
+        raise ValueError("Soubor IQ není dostupný.") from err
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        os.close(fd)
+        raise ValueError("Neplatný soubor IQ.")
+    return os.fdopen(fd, "rb")
 
 
 def describe(meta, frames):

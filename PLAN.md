@@ -6,7 +6,7 @@
 
 | Služba | Odpovědnost | Přístup |
 |---|---|---|
-| `scanner` | Řízení příjmu, FFT, plánování a fronta AI, archiv, upozornění a dashboard | USB přes adaptér na Macu nebo výhradně zvolené USB zařízení v Linuxu, svazky `data`, `detection` a `analysis`, HTTP na 0.0.0.0:8680 |
+| `scanner` | Řízení příjmu, FFT, plánování a fronta AI, archiv, upozornění a dashboard | USB přes adaptér na Macu nebo výhradně zvolené USB zařízení v Linuxu, svazek `iq`, importy jen pro čtení, svazky `data`, `detection` a `analysis`, HTTP na 0.0.0.0:8680 |
 | `detector` | Minutové statistiky, historický profil a označení podezřelých změn | Pouze svazek `detection`, bez sítě a USB |
 | `ai` | Na žádost scanneru zpracuje jednu úlohu pomocí `codex exec` a vrátí strukturovaný výsledek | Internet, svazky `analysis` a `codex`, bez přístupu k USB či celé databázi |
 
@@ -23,7 +23,7 @@ Provozní konfigurace má `restart: unless-stopped`. Scanner nečeká na spušt�
 
 | Klíč | Rozsah v MHz | Přibližné rozlišení | Průchody v dávce | Cílový interval |
 |---|---:|---:|---:|---:|
-| `ism433` | 430–440 | 9,98 kHz | 32 | 2 s |
+| `ism433` | 430–440,500 | 9,98 kHz | 32 | 2 s |
 | `ism868` | 863–870 | 9,98 kHz | 32 | 2 s |
 | `vhf` | 30–1000 | 49,50 kHz | 5 | 60 s |
 | `wifi24` | 2400–2500 | 98,04 kHz | 10 | 60 s |
@@ -68,9 +68,11 @@ Po mimořádné analýze lze provést jediné přeměření na skutečně namě�
 
 Při příjmu přes adaptér macOS nebo přímo přes libhackrf uchovává scanner v paměti původní osmibitové dvojice I/Q z úseků, které skutečně použil při FFT. Přenáší se část USB bloku zvolená pro dané rozlišení. Z každého dokončeného průchodu si scanner pamatuje vazbu na konkrétní USB blok a použitou část spektra. Simulace, přehrávání CSV a režim externího programu `hackrf_sweep` skutečné IQ neposkytují.
 
-Při běžném minutovém okně pokrývá vyrovnávací paměť nejvýše tři minuty nebo 96 MiB vzorků. Po vzniku nové události typu `signal` si scanner ponechá bloky pro odpovídající výřez po 5 MHz ze stejného okna. Záznamy uchovává v paměti pod ID události. Limit je 1 GiB na vzorky včetně údajů o pořadí částí spektra. Před vyčerpáním místa odstraňuje nejstarší záznamy. K tomu je třeba přičíst režii procesu a dočasných výpočtů.
+Při běžném minutovém okně pokrývá vyrovnávací paměť nejvýše tři minuty nebo 96 MiB vzorků. Po vzniku nové události typu `signal` si scanner ponechá bloky pro odpovídající výřez po 5 MHz ze stejného okna. Záznam se zveřejní ve svazku `iq` v adresáři podle ID události po atomickém zápisu metadat. Limit vzorků je 8 GiB. Při nedostatku prostoru odcházejí nejdříve nejstarší záznamy. Dostupnost končí 47 hodin 59 minut od začátku okna nebo první dávky, podle toho, co bylo dříve. Kontrola při čtení je nezávislá na úklidu každých pět sekund. Po odstávce se soubory kontrolují a mažou před spuštěním webu.
 
-Dostupnost končí nejpozději 47 hodin 59 minut od začátku okna nebo první dávky, podle toho, co bylo dříve. Kontrola při čtení platí nezávisle na úklidu každých pět sekund. Zastavení procesu záznamy uvolní. Historie detekcí, rozborů a chatu je samostatná.
+U nálezu s konkrétní frekvencí přijímací vlákno po aktuální dávce zkusí souvislý příjem 2 s při 8 MS/s. Ve frontě jsou nejvýše čtyři požadavky. Po 20 s čekání se požadavek přeskočí. Mezi dvěma takovými záznamy proběhne alespoň jedna běžná dávka. Bloky z původní minuty se zachovají i při selhání následného příjmu. Jediný přijímač nemůže ve stejnou chvíli pokračovat ve skenování.
+
+Obě cesty pro dotazy přijímají `raw_paths` jako pole cest nebo text s jednou cestou na řádek. Scanner doplní cesty uvedené přímo v otázce. Povolené formáty popisuje [README](README.md). AI ve zvláštním kroku vybírá pouze číselné parametry rozboru. Scanner ověří parametry, provede omezený výpočet nad přílohami a znovu zařadí stejnou úlohu s výsledky. Model nemůže přidávat soubory ani spouštět příkazy. Přes GET jsou přístupné výhradně tři povolené soubory platné události v `/iq/<id>/`. Importy nejsou ke stažení.
 
 Uživatel může předat celé kladné `iq_event_id` spolu s otázkou v `POST /api/analyze` nebo `POST /api/chat`. Scanner kontroluje pásmo, interval a dostupnost. Znovu spočítá FFT samostatně pro každý blok a předá pouze statistiky. Počet překročení mediánu daného výřezu o 12 dB používá jinou referenci než dlouhodobá obsazenost detektoru. Převzatý výpočet ve vlákně označuje `iq_summary_from_history`. Žádný dotaz neprodlužuje životnost vzorků.
 

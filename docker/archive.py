@@ -3,6 +3,7 @@
 import contextlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import threading
@@ -60,8 +61,11 @@ CREATE TABLE IF NOT EXISTS labels(
 
 class Store:
     def __init__(self, path=DATA):
-        self.iq = IQArchive()
         self.path = Path(path)
+        self.iq = IQArchive(
+            Path(os.getenv("SDR_IQ_DIR", self.path / "iq")),
+            Path(os.getenv("SDR_IQ_IMPORT", self.path / "imports")),
+        )
         self.minute = self.path / "minutes"
         self.raw = self.path / "detail"
         self.hour = self.path / "hours"
@@ -274,6 +278,8 @@ def traces(paths, lo, hi, pixels=700, trace="peak_db10"):
         with contextlib.suppress(FileNotFoundError):
             tab = pq.read_table(path, columns=["frequency_hz", trace])
             f = tab["frequency_hz"].to_numpy()
+            if hi * 1e6 > f[-1] + (f[1] - f[0]):
+                continue  # Do not stretch an older, narrower band over new frequencies.
             y = tab[trace].to_numpy()
             x = np.searchsorted(f, [lo * 1e6, hi * 1e6])
             if x[1] > x[0]:
@@ -298,6 +304,8 @@ def acquisition_traces(paths, lo, hi, pixels=600, count=60, before=None):
             continue
         meta = json.loads(tab.schema.metadata[b"sdr"])
         origin, step, bins = meta["first_center_hz"], meta["step_hz"], meta["bins"]
+        if hi * 1e6 > origin + step * bins:
+            continue
         start = max(0, int(np.ceil((lo * 1e6 - origin) / step)))
         end = min(bins, int(np.ceil((hi * 1e6 - origin) / step)))
         if start >= end:

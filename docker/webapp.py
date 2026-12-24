@@ -4,7 +4,9 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import shutil
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
@@ -224,13 +226,24 @@ def perform(path, body, store, scheduler, now):
         start, end = int(body.get("start", now - 3600)), int(body.get("end", now))
         return {
             "id": scheduler.manual(
-                band, start, end, now, body.get("question", ""), body.get("iq_event_id")
+                band,
+                start,
+                end,
+                now,
+                body.get("question", ""),
+                body.get("iq_event_id"),
+                body.get("raw_paths", []),
             )
         }
     if path == "/api/chat":
         return {
             "id": scheduler.followup(
-                body["id"], body["previous_id"], body["question"], now, body.get("iq_event_id")
+                body["id"],
+                body["previous_id"],
+                body["question"],
+                now,
+                body.get("iq_event_id"),
+                body.get("raw_paths", []),
             )
         }
     with store.lock, store.db:
@@ -253,6 +266,7 @@ def perform(path, body, store, scheduler, now):
 
 def serve(endpoint, store, scheduler, receiver):
     host, port = endpoint.rsplit(":", 1)
+    downloads = threading.BoundedSemaphore(3)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -277,6 +291,33 @@ def serve(endpoint, store, scheduler, receiver):
             if self.command != "HEAD":
                 self.wfile.write(data)
 
+        def download(self, key, name):
+            if not downloads.acquire(blocking=False):
+                return self.reply({"error": "Probíhá příliš mnoho stahování."}, 429)
+            try:
+                try:
+                    file = store.iq.open_file(key, name)
+                except ValueError:
+                    return self.reply({"error": "IQ není dostupné."}, 404)
+                with file:
+                    size = file.seek(0, 2)
+                    file.seek(0)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition", f'attachment; filename="event-{key}-{name}"')
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        while block := file.read(128 * 1024):
+                            if not store.iq.info(key):
+                                return
+                            self.wfile.write(block)
+            finally:
+                downloads.release()
+
         def route(self, post=False):
             url = urlsplit(self.path)
             params = {k: v[0] for k, v in parse_qs(url.query, max_num_fields=12).items()}
@@ -298,6 +339,9 @@ def serve(endpoint, store, scheduler, receiver):
                 return self.reply(
                     perform(url.path, json.loads(self.rfile.read(length)), store, scheduler, now)
                 )
+            raw = re.fullmatch(r"/iq/([1-9][0-9]{0,17})/(sweep\.cs8|capture\.cs8|meta\.json)", url.path)
+            if raw:
+                return self.download(int(raw[1]), raw[2])
             if url.path in FILES:
                 name = FILES[url.path]
                 return self.reply((STATIC / name).read_bytes(), mime=mimetypes.guess_type(name)[0])

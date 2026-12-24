@@ -10,8 +10,9 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import conversation
+import raw_analysis
 import spectrum_query
-from ai_contract import validate
+from ai_contract import validate, validate_plan
 from archive import aggregate
 from common import (
     ANALYSIS,
@@ -152,24 +153,26 @@ class Scheduler:
         )
         return bool(cursor.rowcount)
 
-    def manual(self, band, start, end, now, question="", iq_event_id=None):
+    def manual(self, band, start, end, now, question="", iq_event_id=None, raw_paths=""):
         if band not in [None, *BANDS, "history"] or not 0 <= start < end <= now or end - start > 86400:
             raise ValueError("Vyberte platné pásmo a období v minulosti do 24 hodin.")
         return self._interactive(
             now,
-            conversation.question_text(question, required=iq_event_id is not None),
+            conversation.question_text(question, required=iq_event_id is not None or bool(raw_paths)),
+            raw_paths=raw_paths,
             band=band,
             start=start,
             end=end,
             iq_event_id=iq_event_id,
         )
 
-    def followup(self, key, previous_id, question, now, iq_event_id=None):
+    def followup(self, key, previous_id, question, now, iq_event_id=None, raw_paths=""):
         if not isinstance(key, str) or not isinstance(previous_id, str):
             raise ValueError("Chybí analýza nebo poslední odpověď.")
         return self._interactive(
             now,
             conversation.question_text(question, required=True),
+            raw_paths=raw_paths,
             root_id=key,
             previous_id=previous_id,
             iq_event_id=iq_event_id,
@@ -186,6 +189,7 @@ class Scheduler:
         root_id=None,
         previous_id=None,
         iq_event_id=None,
+        raw_paths="",
     ):
         # Only one request may prepare archive evidence. The receiver, normal scheduler
         # and HTTP readers keep running while the requesting thread reads the files.
@@ -194,13 +198,14 @@ class Scheduler:
         try:
             if iq_event_id is not None and (type(iq_event_id) is not int or iq_event_id <= 0):
                 raise ValueError("Neplatná událost IQ.")
+            attachments = raw_analysis.paths(question, raw_paths)
             requested = spectrum_query.targets(question)
             kind = "question" if question else "manual"
             with self.store.lock:
                 if root_id is not None:
                     root = conversation.analysis(self.db, root_id)
                     duplicate = conversation.check_previous(
-                        self.db, root, previous_id, question, iq_event_id
+                        self.db, root, previous_id, question, iq_event_id, attachments
                     )
                     if duplicate:
                         return duplicate
@@ -211,7 +216,7 @@ class Scheduler:
                 self._check_limit(now)
                 if root_id is None:
                     base = data = self.snapshot(start, end, band)
-                    if not base["measurements"]:
+                    if not base["measurements"] and not attachments:
                         raise ValueError("Zatím chybí uzavřené měření pro dané období.")
                 if iq_event_id is not None:
                     detail = self.store.iq.info(iq_event_id)
@@ -230,8 +235,15 @@ class Scheduler:
                 groups = spectrum_query.plan(self.store, base, missing)
             if question:
                 data["question"] = question
+            selected = attachments.copy()
             if iq_event_id is not None:
                 data["iq_summary"] = self.store.iq.analyze(iq_event_id)
+                selected = list(dict.fromkeys([*detail["files"], *selected]))
+            if selected:
+                if len(selected) > 4:
+                    raise ValueError("Vyberte celkem nejvýše čtyři soubory RAW.")
+                data["raw_paths"] = attachments
+                data["raw_sources"] = [raw_analysis.source(self.store.iq, path) for path in selected]
             if requested:
                 known.update(zip(missing, spectrum_query.evidence(missing, groups), strict=True))
                 data["frequency_data"] = [known[pair] for pair in requested]
@@ -357,7 +369,12 @@ class Scheduler:
             c["track"] = identity
             event_id = self.store.event(end - 1, identity, c["severity"], "signal", message, c, instant)
             if event_id:
-                self.store.iq.save(event_id, report, c, now)
+                try:
+                    self.store.iq.save(event_id, report, c, now)
+                    if self.store.iq.info(event_id) and hasattr(self.receiver, "request_burst"):
+                        self.receiver.request_burst(event_id, freq)
+                except (OSError, ValueError):
+                    logging.exception("Uložení IQ selhalo pro událost %s", event_id)
                 fresh.append(c)
         self.store.set(track_key, tracks)
         if not fresh:
@@ -391,8 +408,20 @@ class Scheduler:
         elapsed = output["elapsed"]
         if type(elapsed) not in (int, float) or not 0 <= elapsed <= TIMEOUT + 15:
             raise ValueError("Chybná doba analýzy")
-        result = validate(output["result"])
         interactive = job["kind"] in ("question", "chat")
+        if "raw_plan" in output:
+            data = json.loads(job["input"])
+            if not interactive or not data.get("raw_sources") or "raw_result" in data:
+                raise ValueError("Nevyžádaný výpočet RAW")
+            plan = validate_plan(output["raw_plan"])
+            data["raw_result"] = raw_analysis.calculate(self.store.iq, data["raw_sources"], plan)
+            self.db.execute(
+                """UPDATE jobs SET input=?,state='queued',token=NULL,due=?,error=NULL,
+                attempt=attempt-1 WHERE id=?""",
+                (encode(data), now, job["id"]),
+            )
+            return
+        result = validate(output["result"])
         if interactive:
             result = dict(result, notify=False, rescan_mhz=None)
         self.db.execute(

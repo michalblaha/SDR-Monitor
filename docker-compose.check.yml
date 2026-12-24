@@ -13,6 +13,8 @@ services:
         test -f /app/web/app.js
         test -f /app/web/chat.js
         test -w /data
+        test -w /iq
+        test -d /imports
         test -w /detection
         test -w /analysis
         echo 'scanner OK'

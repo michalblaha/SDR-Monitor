@@ -59,15 +59,29 @@ Na tomto počítači je Codex už přihlášený. Při prvním použití na jin�
 
 ## Podrobný rozbor IQ při anomálii
 
-Od spuštění této verze scanner při novém nálezu detektoru uchová původní vzorky I a Q z průchodů příslušnou frekvencí v dané minutě. Na výsledek AI se nečeká. Uloží se i události, pro které už byl vyčerpán limit mimořádných analýz. Starší události, provozní upozornění a závěry AI bez nálezu detektoru vlastní IQ záznam nemají.
+Od verze v1.3.0 ukládá scanner surové vzorky do svazku `sdr_iq` připojeného jako `/iq`. Uložení nečeká na AI. V [Událostech](http://127.0.0.1:8680/#events) najdete přímo u nálezu cesty k dostupným souborům, odkazy ke stažení a tlačítko **Analyzovat IQ**. Vzorky z dřívější verze uložené pouze v RAM se při aktualizaci nepřenesou.
 
-- V [Událostech](http://127.0.0.1:8680/#events) zvolte **Analyzovat IQ**. Upravte otázku a odešlete ji. Můžete se například zeptat „Jak stabilní byl výkon mezi jednotlivými průchody a kolikrát signál překročil okolní úroveň o 12 dB?“
-- V otevřeném chatu nad odpovídajícím pásmem a obdobím zvolte **Připojit rozbor IQ z události**. Výchozí volba další výpočet nespouští. Rozbalením **Rozbor IQ** zobrazíte číselné podklady.
-- Při skenování HackRF střídá frekvence. K dispozici jsou krátké úseky, každý o délce několika až desítek mikrosekund podle rozlišení. Ze vzorků nelze spolehlivě určit délku celého vysílání. Upozornění na zvýšený šum používá celé měřené pásmo.
+| Příklad cesty ve scanneru | Obsah |
+|---|---|
+| `/iq/123/sweep.cs8` | Krátké původní IQ bloky z průchodů v minutě anomálie při 20 MS/s. Mezi jednotlivými bloky jsou přeladění. |
+| `/iq/123/capture.cs8` | Následný souvislý příjem na pevné frekvenci po detekci, 2 s při 8 MS/s, 32 MB. Signál již mohl skončit. |
+| `/iq/123/meta.json` | Časové údaje, pořadí a délky bloků, středy ladění, zesílení, vzorkování a expirace. |
 
-**Nejvýše 48 hodin.** Scanner drží vzorky v operační paměti. Záznamy odstraní s minutovou rezervou před limitem. Restart scanneru, Dockeru nebo počítače je smaže hned. Při zaplnění 1 GiB vyřazuje nejstarší záznamy. Krátká vyrovnávací paměť před detekcí zabere navíc nanejvýš 96 MiB vzorků. Při delším zpoždění detektoru může být záznam neúplný nebo chybět.
+Číslo 123 nahraďte ID nálezu. Oba binární soubory mají prokládané dvojice I, Q jako dvě osmibitová celá čísla se znaménkem bez hlavičky. Průchody jsou seřazené podle dávky, průchodu a frekvenčního výřezu. Jeden USB blok se může opakovat pro dvě různé části FFT. Pro následný příjem se střed posune o 1 MHz od cíle. Přesné ladění uvádí `capture.center_hz`. Zatímco je jediný HackRF přeladěný, běžné skenování krátce čeká. Souvislý soubor může chybět při výpadku, větším počtu nálezů najednou nebo u změn šumu bez konkrétní frekvence.
 
-Surové IQ nejsou v databázi, ve webovém API ani v požadavcích na Codex. Po individuálním zadání dostane model číselný výpočet ze scanneru. Vypočtené hodnoty a text zůstávají v historii sdíleného chatu i po odstranění IQ.
+**Dotaz s přílohami.** V novém dotazu i v chatu otevřete **Připojit soubory RAW** a zadejte každou cestu na vlastní řádek. Cesty můžete vložit také přímo do textu, například „Porovnej /iq/123/sweep.cs8 a /iq/123/capture.cs8. Zůstal po přeladění signál na stejné frekvenci?“ Maximálně čtyři soubory na dotaz. Výběr události v chatu připojí její dostupné záznamy ve stejném pásmu a období. Ručně zadané cesty mohou sloužit i ke srovnání s jinou událostí. Bez nového výběru se používají dřívější výsledky.
+
+AI vybere parametry FFT, frekvenční výřez a počet časových úseků. Scanner ověří parametry, načte vybrané soubory a předá AI výsledky. U průchodů zachová původní velikost FFT. Do Codexu se posílají cesty, metadata, otázka a číselné charakteristiky. Vzorky zůstávají místně. Jeden takový dotaz může vyvolat dvě volání Codexu. Historie chatu a číselné rozbory zůstávají dostupné po expiraci.
+
+**Vlastní soubory.** Do `.run/iq-import/` v adresáři projektu vložte souvislý záznam, například `test.cs8`, a vedle něj `test.cs8.json` s obsahem `{"format":"cs8","sample_rate_hz":8000000,"center_hz":441000000}` upraveným podle příjmu. V dotazu použijte `/imports/test.cs8`. Podporované přípony jsou `.cs8`, `.iq` a `.raw` vždy se stejným formátem cs8. Velikost je 512 B až 64 MiB. Název začíná písmenem nebo číslicí a smí obsahovat ASCII písmena, číslice, tečky, pomlčky a podtržítka. Podadresáře ani odkazy nejsou povoleny. Scanner má k importům pouze přístup pro čtení. Soubory a stažené kopie spravuje jejich vlastník.
+
+**Retence archivu.** Přístup končí s minutovou rezervou před 48 hodinami od začátku okna nebo první dávky. Úklid běží každých pět sekund a před spuštěním webu. Při vypnutém scanneru se fyzické smazání odloží do jeho startu. Po zaplnění 8 GiB vzorků se vyřazují nejstarší události. Metadata a režie souborového systému se počítají zvlášť. Vyrovnávací paměť před detekcí zabere nanejvýš 96 MiB vzorků.
+
+**Síťový přístup.** Každý s přístupem k webu může bez hesla stáhnout IQ událostí a zadávat dotazy včetně importů. Používejte důvěryhodnou síť, případně omezte poslech na tento Mac příkazem `SDR_BIND=127.0.0.1 ./sdr up`.
+
+## Výřez 439,704–440,500 MHz
+
+Profil 433 MHz měří 430–440,500 MHz. V tomto pásmu použijte tlačítko **439,704–440,500 MHz** nebo [otevřete výřez](http://127.0.0.1:8680/#edge433). **Celé pásmo** obnoví plný rozsah. Starší měření končící na 440 MHz zůstávají v archivu. Nový profil se učí samostatně.
 
 ## USB na macOS
 
@@ -96,8 +110,9 @@ Linuxová větev `./sdr` předá jen vybrané zařízení scanneru. Po přepojen
 | Výkon pro každý průchod, krok 1 dB | 24 hodin | 1,4–1,5 GB |
 | Minutové souhrny | 30 dní | 11,7 GB |
 | Hodinové souhrny | 365 dní | 2,6 GB |
+| RAW IQ událostí | nejvýše 48 hodin dostupnosti | limit 8 GiB vzorků |
 
-Odhad vychází z prvních 55 zaznamenaných minut a prvního hodinového souhrnu. GB zde znamená miliardu bajtů. Za běžného provozu probíhá mazání přibližně jednou za hodinu, takže detail může být dostupný až téměř 25 hodin. Výkon všech průchodů by při plánované četnosti bez komprese zabral přibližně 2,59 GB za 24 hodin před započtením metadat. Pro IQ záznamy událostí se používá samostatná paměť scanneru.
+Odhad vychází z prvních 55 zaznamenaných minut a prvního hodinového souhrnu. GB zde znamená miliardu bajtů. Za běžného provozu probíhá mazání přibližně jednou za hodinu, takže detail může být dostupný až téměř 25 hodin. Výkon všech průchodů by při plánované četnosti bez komprese zabral přibližně 2,59 GB za 24 hodin před započtením metadat. Pro IQ záznamy událostí se používá samostatný svazek `sdr_iq`.
 
 **Přibližně 16 GB je odhad pro soubory spektra.** Pevný limit v GB není nastaven. Velikost závisí na kompresi a počtu skutečných měření. Navíc je třeba počítat s databází, frontami, profily a úložištěm Dockeru. Historie úloh AI, konverzací a událostí nemá časové omezení. Aktuální velikost souborů v MiB ukáže `docker compose exec -T scanner python - < tests/check_coverage.py`.
 

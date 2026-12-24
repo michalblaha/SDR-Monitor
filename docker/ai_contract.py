@@ -44,3 +44,32 @@ def validate(result):
     if result["notify"] and result["severity"] not in ("high", "critical"):
         raise ValueError("Požadavek na oznámení s nízkou závažností")
     return result
+
+
+# The model can select numerical parameters only. File selection belongs to the user.
+RAW_FIELDS = {
+    "fft": {"type": "integer", "enum": [256, 1024, 4096, 16384]},
+    "segments": {"type": "integer", "enum": [1, 4, 8, 16]},
+    "center_hz": {"type": "integer"},
+    "span_hz": {"type": "integer"},
+}
+RAW_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": RAW_FIELDS,
+    "required": list(RAW_FIELDS),
+}
+DEFAULT_PLAN = dict(fft=4096, segments=8, center_hz=0, span_hz=0)
+
+
+def validate_plan(plan):
+    if (
+        not isinstance(plan, dict)
+        or set(plan) != set(RAW_FIELDS)
+        or not all(type(v) is int for v in plan.values())
+        or any(plan[k] not in RAW_FIELDS[k]["enum"] for k in ("fft", "segments"))
+        or not 0 <= plan["center_hz"] <= 100_000_000_000
+        or not 0 <= plan["span_hz"] <= 100_000_000
+    ):
+        raise ValueError("Chybná volba výpočtu RAW")
+    return plan

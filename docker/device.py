@@ -1,6 +1,6 @@
 """Bounded libhackrf RX-only adapter, used locally on Linux or over Docker stdio.
 
-The adapter can receive interleaved sweeps only. It accepts no commands, paths,
+The adapter receives sweeps or fixed-length IQ bursts. It accepts no commands, paths,
 or raw USB requests. The container selects tuning ranges and computes the FFT.
 """
 
@@ -13,6 +13,9 @@ from pathlib import Path
 BLOCK = 16_384
 MAX_DATA = 48 * 1024**2
 SOCKET = "/tmp/hackrf-rx.sock"
+IQ_RATE = 8_000_000
+IQ_SECONDS = 2
+IQ_BYTES = 2 * IQ_RATE * IQ_SECONDS
 
 
 class Transfer(c.Structure):
@@ -35,6 +38,15 @@ def check(rc, operation):
 
 
 def validate_request(req):
+    if isinstance(req, dict) and set(req) == {"center_hz", "lna", "vga"}:
+        if (
+            all(type(v) is int for v in req.values())
+            and 1_000_000 <= req["center_hz"] <= 6_000_000_000
+            and req["lna"] in range(0, 41, 8)
+            and req["vga"] in range(0, 63, 2)
+        ):
+            return None
+        raise ValueError("Chybná žádost o souvislý záznam")
     if not isinstance(req, dict) or set(req) != {"ranges", "sweeps", "samples", "lna", "vga"}:
         raise ValueError("Chybná žádost o příjem")
     ranges = req["ranges"]
@@ -86,6 +98,8 @@ def load_library():
         "set_antenna_enable": [dev, c.c_uint8],
         "init_sweep": [dev, c.POINTER(c.c_uint16), c.c_int, c.c_uint32, c.c_uint32, c.c_uint32, c.c_int],
         "start_rx_sweep": [dev, CALLBACK, c.c_void_p],
+        "set_freq": [dev, c.c_uint64],
+        "start_rx": [dev, CALLBACK, c.c_void_p],
         "stop_rx": [dev],
     }.items():
         getattr(lib, "hackrf_" + func).argtypes = args
@@ -98,14 +112,15 @@ def receive(req):
     dev = c.c_void_p()
     done = threading.Event()
     pieces = []
-    remaining = blocks * BLOCK
+    continuous = blocks is None
+    remaining = IQ_BYTES if continuous else blocks * BLOCK
 
     @CALLBACK
     def accept(ptr):
         nonlocal remaining
         transfer = ptr.contents
         size = min(remaining, transfer.valid)
-        if not 0 < size <= transfer.length or size % BLOCK:
+        if not 0 < size <= transfer.length or size % (2 if continuous else BLOCK):
             done.set()
             return 1
         pieces.append(c.string_at(transfer.buffer, size))
@@ -115,23 +130,33 @@ def receive(req):
             return 1
         return 0
 
-    edges = [v for a, b in req["ranges"] for v in (a, a + 20 * ((b - a + 19) // 20))]
-    limits = (c.c_uint16 * len(edges))(*edges)
     check(lib.hackrf_init(), "init")
     try:
         check(lib.hackrf_open(c.byref(dev)), "open")
         try:
-            check(lib.hackrf_set_sample_rate_manual(dev, 20_000_000, 1), "sample_rate")
-            check(lib.hackrf_set_baseband_filter_bandwidth(dev, 15_000_000), "filter")
+            check(
+                lib.hackrf_set_sample_rate_manual(dev, IQ_RATE if continuous else 20_000_000, 1),
+                "sample_rate",
+            )
+            check(
+                lib.hackrf_set_baseband_filter_bandwidth(dev, 7_000_000 if continuous else 15_000_000),
+                "filter",
+            )
             check(lib.hackrf_set_lna_gain(dev, req["lna"]), "LNA")
             check(lib.hackrf_set_vga_gain(dev, req["vga"]), "VGA")
             check(lib.hackrf_set_amp_enable(dev, 0), "amp off")
             check(lib.hackrf_set_antenna_enable(dev, 0), "bias off")
-            check(
-                lib.hackrf_init_sweep(dev, limits, len(edges) // 2, BLOCK, 20_000_000, 7_500_000, 1),
-                "sweep",
-            )
-            check(lib.hackrf_start_rx_sweep(dev, accept, None), "start_rx")
+            if continuous:
+                check(lib.hackrf_set_freq(dev, req["center_hz"]), "tune")
+                check(lib.hackrf_start_rx(dev, accept, None), "start_rx")
+            else:
+                edges = [v for a, b in req["ranges"] for v in (a, a + 20 * ((b - a + 19) // 20))]
+                limits = (c.c_uint16 * len(edges))(*edges)
+                check(
+                    lib.hackrf_init_sweep(dev, limits, len(edges) // 2, BLOCK, 20_000_000, 7_500_000, 1),
+                    "sweep",
+                )
+                check(lib.hackrf_start_rx_sweep(dev, accept, None), "start_rx")
             try:
                 if not done.wait(timeout=12) or remaining:
                     raise TimeoutError("Nedokončený přenos z HackRF")
@@ -141,6 +166,8 @@ def receive(req):
             lib.hackrf_close(dev)
     finally:
         lib.hackrf_exit()
+    if continuous:
+        return b"".join(pieces)
     # Discard unused samples before transport. No demodulation, storage or FFT here.
     size = 2 * req["samples"]
     return b"".join(
