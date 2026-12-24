@@ -71,6 +71,17 @@ podklady. peak_window_local je začátek okna s maximem, nikoli čas přesného 
 median_db a baseline_db jsou mediány dílčích mediánů a odhadu obvyklé úrovně.
 trend obsahuje nejvýše šest časových úseků s daty. Uveď neúplné pokrytí (windows,
 valid_windows, archived_windows) a omezení během učení, pokud ovlivňují závěr.
+Pokud je přítomen iq_summary, použij číselný rozbor původních IQ bloků přesně dané
+události, který provedl scanner lokálně. iq_summary_from_history označuje dřívější
+výpočet. Nikdy netvrď, že jsi dostal vzorky. Jednotlivé krátké bloky nejsou souvislé.
+Uveď délku bloku v µs, počet průchodů, rozložení výkonu a omezení. P10 a P90
+jsou percentily v měřeném bodě. Lokální kontrast je rozdíl proti mediánu výřezu
+v daném průchodu, počet překročení o 12 dB není historická obsazenost.
+dominant_bins_in_event_mhz_counts udává až pět nejčastějších maxim v rozsahu nálezu.
+rail_fraction_i_or_q je podíl krajních hodnot převodníku. Čas konce dávky není čas
+špičky. U změny šumu je bod zvolen podle maxima pásma. Neurčuj modulaci, zdroj,
+obsah ani přesnou délku vysílání z těchto statistik. Bez iq_summary přiznej,
+že pro tuto otázku nemáš výpočet ze surových IQ, pokud se na něj uživatel ptá.
 Vstupní data:\n"""
 
 

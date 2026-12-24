@@ -285,6 +285,14 @@ function makeCard(event) {
       ),
     );
   }
+  if (event.iq && event.iq.expires > statusData.now) {
+    card.append(
+      row(
+        button("Analyzovat IQ", () => askIQ(event), "chat-link"),
+        text("span", "IQ v paměti nejdéle do " + clock(event.iq.expires, true), "caption"),
+      ),
+    );
+  }
   if (v.job) {
     card.append(
       button(
@@ -436,11 +444,33 @@ function render() {
   $("badge").hidden = !d.unseen;
   $("badge").textContent = d.unseen;
   $("ack").disabled = !d.unseen;
+  $("iq-status").textContent =
+    d.iq?.buffer_bytes || d.iq?.events
+      ? "Události s IQ · " +
+        d.iq.events +
+        " · paměť " +
+        fmt(d.iq.bytes / 2 ** 20, 2) +
+        " / " +
+        fmt(d.iq.limit_bytes / 2 ** 20, 0) +
+        " MiB · nejvýše " +
+        d.iq.max_hours +
+        " h"
+      : "";
   if (!d.unseen) {
     past.alerts.expanded = false;
     onlyAlerts = false;
   }
-  const newKey = d.events[0]?.id + "-" + d.unseen + "-" + onlyAlerts;
+  const newKey =
+    d.events[0]?.id +
+    "-" +
+    d.unseen +
+    "-" +
+    onlyAlerts +
+    "-" +
+    (onlyAlerts ? d.alerts : d.events)
+      .filter((e) => e.iq)
+      .map((e) => e.id)
+      .join();
   if (newKey !== notificationKey) {
     notificationKey = newKey;
     const recent = d.alerts.length

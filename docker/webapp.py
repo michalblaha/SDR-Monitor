@@ -76,6 +76,8 @@ def page(store, kind, before=2**63 - 1):
             )
             for item in events:
                 item["details"] = json.loads(item["details"])
+                if item["type"] == "signal":
+                    item["iq"] = store.iq.info(item["id"])
             return events
         if kind in ("jobs", "threads"):
             # Replies stay inside the original card. The chat filter orders by last activity.
@@ -129,6 +131,7 @@ def report(store, receiver, now):
         "timezone": ZONE,
         "source": SOURCE,
         "receiver": receiver.state(),
+        "iq": store.iq.status(),
         "interval": INTERVAL,
         "window": WINDOW,
         "next": slots(now, INTERVAL) + INTERVAL,
@@ -219,9 +222,17 @@ def perform(path, body, store, scheduler, now):
         if band:
             parse_band(band)
         start, end = int(body.get("start", now - 3600)), int(body.get("end", now))
-        return {"id": scheduler.manual(band, start, end, now, body.get("question", ""))}
+        return {
+            "id": scheduler.manual(
+                band, start, end, now, body.get("question", ""), body.get("iq_event_id")
+            )
+        }
     if path == "/api/chat":
-        return {"id": scheduler.followup(body["id"], body["previous_id"], body["question"], now)}
+        return {
+            "id": scheduler.followup(
+                body["id"], body["previous_id"], body["question"], now, body.get("iq_event_id")
+            )
+        }
     with store.lock, store.db:
         if path == "/api/ack":
             store.db.execute("UPDATE events SET seen=1 WHERE notify=1 AND id<=?", (int(body["id"]),))

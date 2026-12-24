@@ -70,7 +70,7 @@ def command(bands):
     return args + ["-w", str(bands[0].resolution), "-N", str(bands[0].sweeps)]
 
 
-def parse_binary(raw, bands):
+def parse_binary(raw, bands, selected=None):
     """Align the interleaved 5 MHz blocks by sweep, discarding incomplete frames."""
     if len(raw) < 24:
         raise ValueError("Prázdný přenos HackRF")
@@ -102,6 +102,8 @@ def parse_binary(raw, bands):
         complete = rows[(rows >= 0).all(axis=1)]
         if not len(complete):
             raise ValueError(f"{band.key} neobsahuje úplný průchod")
+        if selected is not None:
+            selected[band.key] = complete[: band.sweeps]
         values = data["p"][complete].reshape(len(complete), -1)[:, : len(axis)]
         values = np.maximum(values, -127.0)
         if not np.isfinite(values).all() or np.max(values) > 40:
@@ -120,7 +122,15 @@ def sweep_request(bands):
     }
 
 
-def decode_samples(raw, bands):
+def fft_db(samples):
+    """Same transform for live sweeps and explicitly requested IQ analysis."""
+    n = samples.shape[-2]
+    iq = samples.astype(np.float32)
+    wave = (iq[..., 0] + 1j * iq[..., 1]) * (np.hanning(n).astype(np.float32) / 128)
+    return 20 * np.log10(np.maximum(np.abs(np.fft.fft(wave, axis=-1, norm="forward")), 1e-7))
+
+
+def decode_samples(raw, bands, captures=None):
     """Same Hann window, scaling and interleaving as hackrf_sweep, in the container."""
     width = bands[0].bins_in_block
     n = 4 * width
@@ -129,10 +139,7 @@ def decode_samples(raw, bands):
         raise ValueError("Chybná velikost USB bloku")
     data = np.frombuffer(raw, block)
     data = data[data["magic"] == 0x7F7F]
-    iq = data["iq"].astype(np.float32)
-    wave = (iq[:, :, 0] + 1j * iq[:, :, 1]) * (np.hanning(n).astype(np.float32) / 128)
-    transform = np.fft.fft(wave, axis=1, norm="forward")
-    db = 20 * np.log10(np.maximum(np.abs(transform), 1e-7))
+    db = fft_db(data["iq"])
     dtype = np.dtype([("len", "<u4"), ("lo", "<u8"), ("hi", "<u8"), ("p", "<f4", (width,))])
     parts = np.empty(len(data) * 2, dtype)
     for k, shift in enumerate((5 * n // 8 + 1, n // 8 + 1)):
@@ -141,7 +148,12 @@ def decode_samples(raw, bands):
         piece["lo"] = data["start"] + k * 10 * MHZ
         piece["hi"] = piece["lo"] + 5 * MHZ
         piece["p"] = db[:, shift : shift + width]
-    result = parse_binary(parts.tobytes(), bands)
+    selected = {} if captures is not None else None
+    result = parse_binary(parts.tobytes(), bands, selected)
+    if captures is not None:
+        # Map each retained 5 MHz slice to its exact USB block and FFT quarter.
+        for key, rows in selected.items():
+            captures[key] = (data["iq"][rows // 2], (rows % 2).astype("uint8"))
     return {key: (axis, values[: bands[0].sweeps]) for key, (axis, values) in result.items()}
 
 
@@ -222,8 +234,9 @@ def emit(key, axis, power, start, end, expected, gain=None):
 
 
 class Receiver(threading.Thread):
-    def __init__(self, stop):
+    def __init__(self, stop, iq=None):
         super().__init__(name="receiver", daemon=True)
+        self.iq = iq
         self.stop_event = stop
         self.last = {}
         self.recent = defaultdict(lambda: deque(maxlen=60))
@@ -295,7 +308,7 @@ class Receiver(threading.Thread):
             self.frame(band.key, axis, np.stack(batch), begin, end, len(batch), "historie")
         self.update(ended=True)
 
-    def capture(self, bands):
+    def capture(self, bands, captures=None):
         if SOURCE == "usb":
             from device import receive
 
@@ -308,7 +321,7 @@ class Receiver(threading.Thread):
                 raw = receive(request)
             else:
                 raise RuntimeError("Neznámý přenos USB")
-            return decode_samples(raw, bands)
+            return decode_samples(raw, bands, captures)
         if SOURCE == "demo":
             return demo(bands, time.time())
         raise RuntimeError("Historický záznam nelze přeladit")
@@ -363,10 +376,13 @@ class Receiver(threading.Thread):
             try:
                 self.check_storage()
                 begin = time.time()
-                frames = self.capture(bands)
+                captures = {} if self.iq is not None else None
+                frames = self.capture(bands, captures)
                 end = time.time()
                 for b in bands:
                     axis, values = frames[b.key]
+                    if captures and b.key in captures:
+                        self.iq.remember(b.key, begin, end, captures.pop(b.key))
                     self.frame(
                         b.key, axis, values, begin, end, b.sweeps if SOURCE == "usb" else len(values)
                     )

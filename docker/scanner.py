@@ -72,10 +72,11 @@ def main():
         path.mkdir(parents=True, exist_ok=True)
     clear_temporary(DATA, time.time() - 3600)
     store = Store()
-    receiver = Receiver(stop)
+    receiver = Receiver(stop, store.iq)
     scheduler = Scheduler(store, receiver)
     http = serve(os.getenv("SDR_LISTEN", "127.0.0.1:8680"), store, scheduler, receiver)
     receiver.start()
+    threading.Thread(target=store.iq.cleanup, args=(stop,), name="iq-expiry", daemon=True).start()
     threading.Thread(target=http.serve_forever, name="http", daemon=True).start()
     logging.info(
         "Příjem %s (%s), okno %d s, AI každých %d s", SOURCE, receiver.transport, WINDOW, INTERVAL

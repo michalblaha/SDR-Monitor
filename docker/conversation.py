@@ -40,7 +40,7 @@ def turns(db, key, limit, before=2**63 - 1):
     ).fetchall()
 
 
-def check_previous(db, root, previous_id, question):
+def check_previous(db, root, previous_id, question, iq_event_id=None):
     """Serialize replies to one analysis, including concurrent submissions from another tab."""
     last = next(iter(turns(db, root["id"], 1)), root)
     if last["id"] != previous_id:
@@ -49,6 +49,7 @@ def check_previous(db, root, previous_id, question):
             last["kind"] == "chat"
             and data["previous_id"] == previous_id
             and data["question"] == question
+            and data.get("iq_summary", {}).get("event_id") == iq_event_id
         ):
             return last["id"]  # An identical request can safely be retried after a network error.
         raise ValueError("Chat se mezitím změnil. Před odesláním si přečtěte poslední odpověď.")
@@ -90,17 +91,20 @@ def thread(store, key, before=2**63 - 1):
                 )
             },
             "question": data.get("question"),
+            "iq_summary": data.get("iq_summary"),
             "frequency_data": data.get("frequency_data", []),
             "result": json.loads(row["result"]) if row["result"] else None,
         }
 
     base = json.loads(root["input"])
+    bands = sorted({r["band"] for r in base["measurements"]})
     return {
         "id": root["id"],
         "kind": root["kind"],
         "start": root["start"],
         "end": root["end"],
-        "bands": sorted({r["band"] for r in base["measurements"]}),
+        "bands": bands,
+        "iq_events": store.iq.options(root["start"], root["end"], bands),
         "original": message(root),
         "replies": [message(row) for row in reversed(recent[:PAGE_TURNS])],
         "has_older": len(recent) > PAGE_TURNS,
@@ -137,6 +141,16 @@ def model_input(db, job):
         if last:
             data["frequency_data"] = json.loads(last[0])
     base.update(kind="chat", question=data["question"], conversation=context)
+    if "iq_summary" in data:
+        base["iq_summary"] = data["iq_summary"]
+    else:
+        # A follow-up can refer to an earlier calculation without opening the raw recording again.
+        for row in previous[:CONTEXT_TURNS]:
+            if summary := json.loads(row["input"]).get("iq_summary"):
+                base["iq_summary"] = summary
+                break
+        if "iq_summary" in base:
+            base["iq_summary_from_history"] = True
     if "frequency_data" in data:
         base["frequency_data"] = data["frequency_data"]
     # Leave room for the envelope under the worker's 256 kB read limit, even with multi-byte text.

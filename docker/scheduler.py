@@ -152,14 +152,19 @@ class Scheduler:
         )
         return bool(cursor.rowcount)
 
-    def manual(self, band, start, end, now, question=""):
+    def manual(self, band, start, end, now, question="", iq_event_id=None):
         if band not in [None, *BANDS, "history"] or not 0 <= start < end <= now or end - start > 86400:
             raise ValueError("Vyberte platné pásmo a období v minulosti do 24 hodin.")
         return self._interactive(
-            now, conversation.question_text(question), band=band, start=start, end=end
+            now,
+            conversation.question_text(question, required=iq_event_id is not None),
+            band=band,
+            start=start,
+            end=end,
+            iq_event_id=iq_event_id,
         )
 
-    def followup(self, key, previous_id, question, now):
+    def followup(self, key, previous_id, question, now, iq_event_id=None):
         if not isinstance(key, str) or not isinstance(previous_id, str):
             raise ValueError("Chybí analýza nebo poslední odpověď.")
         return self._interactive(
@@ -167,22 +172,36 @@ class Scheduler:
             conversation.question_text(question, required=True),
             root_id=key,
             previous_id=previous_id,
+            iq_event_id=iq_event_id,
         )
 
     def _interactive(
-        self, now, question, *, band=None, start=None, end=None, root_id=None, previous_id=None
+        self,
+        now,
+        question,
+        *,
+        band=None,
+        start=None,
+        end=None,
+        root_id=None,
+        previous_id=None,
+        iq_event_id=None,
     ):
         # Only one request may prepare archive evidence. The receiver, normal scheduler
         # and HTTP readers keep running while the requesting thread reads the files.
         if not self.preparing.acquire(blocking=False):
             raise ValueError("Načítám podklady k předchozímu dotazu. Zkuste to za chvíli.")
         try:
+            if iq_event_id is not None and (type(iq_event_id) is not int or iq_event_id <= 0):
+                raise ValueError("Neplatná událost IQ.")
             requested = spectrum_query.targets(question)
             kind = "question" if question else "manual"
             with self.store.lock:
                 if root_id is not None:
                     root = conversation.analysis(self.db, root_id)
-                    duplicate = conversation.check_previous(self.db, root, previous_id, question)
+                    duplicate = conversation.check_previous(
+                        self.db, root, previous_id, question, iq_event_id
+                    )
                     if duplicate:
                         return duplicate
                     kind = "chat"
@@ -194,6 +213,16 @@ class Scheduler:
                     base = data = self.snapshot(start, end, band)
                     if not base["measurements"]:
                         raise ValueError("Zatím chybí uzavřené měření pro dané období.")
+                if iq_event_id is not None:
+                    detail = self.store.iq.info(iq_event_id)
+                    if not detail:
+                        raise ValueError("IQ záznam už není dostupný. Vyberte jinou událost.")
+                    if not (
+                        start <= detail["start"]
+                        and detail["end"] <= end
+                        and detail["band"] in {m["band"] for m in base["measurements"]}
+                    ):
+                        raise ValueError("IQ záznam nepatří do této analýzy.")
                 known = (
                     conversation.saved_evidence(self.db, root_id, base) if requested and root_id else {}
                 )
@@ -201,6 +230,8 @@ class Scheduler:
                 groups = spectrum_query.plan(self.store, base, missing)
             if question:
                 data["question"] = question
+            if iq_event_id is not None:
+                data["iq_summary"] = self.store.iq.analyze(iq_event_id)
             if requested:
                 known.update(zip(missing, spectrum_query.evidence(missing, groups), strict=True))
                 data["frequency_data"] = [known[pair] for pair in requested]
@@ -324,7 +355,9 @@ class Scheduler:
             message = f"{NAMES[kind]} · {where} ({change})"
             instant = kind == "noise" or c["delta_db"] >= 35
             c["track"] = identity
-            if self.store.event(end - 1, identity, c["severity"], "signal", message, c, instant):
+            event_id = self.store.event(end - 1, identity, c["severity"], "signal", message, c, instant)
+            if event_id:
+                self.store.iq.save(event_id, report, c, now)
                 fresh.append(c)
         self.store.set(track_key, tracks)
         if not fresh:

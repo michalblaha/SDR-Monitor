@@ -1,5 +1,7 @@
 # SDR-Monitor · HackRF One a PortaPack na Macu
 
+[Historie změn](CHANGELOG.md)
+
 [Otevřít monitor](http://127.0.0.1:8680/) · [Události](http://127.0.0.1:8680/#events) · [Analýzy AI](http://127.0.0.1:8680/#analyses)
 
 Scanner každou celou hodinu vyhodnotí, která měření jsou uzavřená, a předá jejich souhrn službě AI. Potvrzené změny mohou vyvolat dřívější analýzu. Plánování je součástí scanneru. Po zavření chatu pokračuje v Dockeru.
@@ -55,6 +57,18 @@ Na tomto počítači je Codex už přihlášený. Při prvním použití na jin�
 
 **Chat je sdílený.** Otázky a odpovědi se uchovávají v databázi scanneru spolu s analýzou a vidí je každý s přístupem k webu. Nevkládejte hesla ani citlivé údaje. Každé volání Codexu se započítává do využití přihlášeného účtu. Platí limit 1 200 znaků na otázku, tři ruční požadavky za minutu a šest současně nevyřízených požadavků pro celý monitor. Po odeslání vyčkejte v dané konverzaci na odpověď.
 
+## Podrobný rozbor IQ při anomálii
+
+Od spuštění této verze scanner při novém nálezu detektoru uchová původní vzorky I a Q z průchodů příslušnou frekvencí v dané minutě. Na výsledek AI se nečeká. Uloží se i události, pro které už byl vyčerpán limit mimořádných analýz. Starší události, provozní upozornění a závěry AI bez nálezu detektoru vlastní IQ záznam nemají.
+
+- V [Událostech](http://127.0.0.1:8680/#events) zvolte **Analyzovat IQ**. Upravte otázku a odešlete ji. Můžete se například zeptat „Jak stabilní byl výkon mezi jednotlivými průchody a kolikrát signál překročil okolní úroveň o 12 dB?“
+- V otevřeném chatu nad odpovídajícím pásmem a obdobím zvolte **Připojit rozbor IQ z události**. Výchozí volba další výpočet nespouští. Rozbalením **Rozbor IQ** zobrazíte číselné podklady.
+- Při skenování HackRF střídá frekvence. K dispozici jsou krátké úseky, každý o délce několika až desítek mikrosekund podle rozlišení. Ze vzorků nelze spolehlivě určit délku celého vysílání. Upozornění na zvýšený šum používá celé měřené pásmo.
+
+**Nejvýše 48 hodin.** Scanner drží vzorky v operační paměti. Záznamy odstraní s minutovou rezervou před limitem. Restart scanneru, Dockeru nebo počítače je smaže hned. Při zaplnění 1 GiB vyřazuje nejstarší záznamy. Krátká vyrovnávací paměť před detekcí zabere navíc nanejvýš 96 MiB vzorků. Při delším zpoždění detektoru může být záznam neúplný nebo chybět.
+
+Surové IQ nejsou v databázi, ve webovém API ani v požadavcích na Codex. Po individuálním zadání dostane model číselný výpočet ze scanneru. Vypočtené hodnoty a text zůstávají v historii sdíleného chatu i po odstranění IQ.
+
 ## USB na macOS
 
 Scanner v kontejneru určuje pásma, zesílení, délku příjmu i časování. Na Macu běží malý adaptér `scripts/usb_bridge.py`. Přes libhackrf přijímá vzorky a posílá je standardním vstupem `docker compose exec -T` do scanneru. Nemá vlastní časovač analýz ani síťový port. Výpočet spektra, detekce i AI běží ve třech kontejnerech. Aplikace pouze přijímá. RF zesilovač a napájení antény jsou vypnuté.
@@ -83,7 +97,7 @@ Linuxová větev `./sdr` předá jen vybrané zařízení scanneru. Po přepojen
 | Minutové souhrny | 30 dní | 11,7 GB |
 | Hodinové souhrny | 365 dní | 2,6 GB |
 
-Odhad vychází z prvních 55 zaznamenaných minut a prvního hodinového souhrnu. GB zde znamená miliardu bajtů. Za běžného provozu probíhá mazání přibližně jednou za hodinu, takže detail může být dostupný až téměř 25 hodin. Výkon všech průchodů by při plánované četnosti bez komprese zabral přibližně 2,59 GB za 24 hodin před započtením metadat. Surové vzorky IQ se nearchivují.
+Odhad vychází z prvních 55 zaznamenaných minut a prvního hodinového souhrnu. GB zde znamená miliardu bajtů. Za běžného provozu probíhá mazání přibližně jednou za hodinu, takže detail může být dostupný až téměř 25 hodin. Výkon všech průchodů by při plánované četnosti bez komprese zabral přibližně 2,59 GB za 24 hodin před započtením metadat. Pro IQ záznamy událostí se používá samostatná paměť scanneru.
 
 **Přibližně 16 GB je odhad pro soubory spektra.** Pevný limit v GB není nastaven. Velikost závisí na kompresi a počtu skutečných měření. Navíc je třeba počítat s databází, frontami, profily a úložištěm Dockeru. Historie úloh AI, konverzací a událostí nemá časové omezení. Aktuální velikost souborů v MiB ukáže `docker compose exec -T scanner python - < tests/check_coverage.py`.
 

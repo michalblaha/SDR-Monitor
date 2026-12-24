@@ -996,6 +996,25 @@ body:has(#chat[open]) {
   gap: 7px;
   margin-bottom: 12px;
 }
+#chat-iq-label {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--mint);
+  grid-template-columns: minmax(0, 1fr);
+}
+#chat-iq {
+  min-width: 0;
+  width: 100%;
+  color: var(--text);
+  font-size: 13px;
+}
+#iq-request .form-error {
+  margin-top: 10px;
+}
+#chat-form {
+  max-height: 52dvh;
+  overflow-y: auto;
+}
 .starters button {
   border-radius: 18px;
   min-height: 29px;

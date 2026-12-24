@@ -1,0 +1,24 @@
+# Historie změn SDR-Monitor
+
+Změny jsou řazené od nejnovějších. Data odpovídají místnímu času v Praze.
+
+## 2026-12-24 · IQ záznamy anomálií
+
+- Scanner při vzniku události detektoru uchová původní IQ bloky z příslušného pásma a měřicího okna. Funguje to i při nedostupnosti AI nebo vyčerpání limitu mimořádných analýz.
+- V **Událostech** lze přes **Analyzovat IQ** zadat vlastní otázku. V chatu nad stejným pásmem a obdobím lze zvolit konkrétní záznam. Scanner provede výpočet místně a předá Codexu pouze číselné charakteristiky.
+- Platnost IQ je nejvýše 48 hodin od zachycení. Archiv používá nejvýše 1 GiB paměti na vzorky. Restart scanneru nebo vyčerpání prostoru může dostupnost zkrátit. Vypočtené výsledky zůstávají v historii analýz.
+- Přibyly testy detekce nad řízeným signálem, výpočtu z původních průchodů, vypršení platnosti a zadání rozboru z prohlížeče.
+- Historie změn pokrývá zpětně i první dvě verze. [Pokyny k údržbě](AGENTS.md) popisují její průběžnou aktualizaci.
+
+## 2026-12-24 · [Vlastní dotazy a chat](https://github.com/michalblaha/SDR-Monitor/commit/092972344e44b40d6b0d6c7b980bdc1f3df8be6f)
+
+- Přibyly vlastní otázky k novým i dokončeným analýzám, volba přesného časového intervalu do 24 hodin a filtr **Jen chaty**.
+- Scanner vyhledá frekvence a rozsahy uvedené v otázce, porovná je s předchozím obdobím a zobrazí naměřené hodnoty vedle odpovědi.
+- Diskuse zůstává u původního měření i po obnovení stránky. Navazující dotazy neovlivňují automatická upozornění ani přeměření.
+
+## 2026-12-24 · [První veřejná verze](https://github.com/michalblaha/SDR-Monitor/commit/665eeffd7bb874905dc6007443f0e5d48ad19768)
+
+- Příjem z HackRF One s PortaPackem v šesti pásmech. Na macOS zajišťuje USB spojení místní adaptér. Scanner, detektor a pracovní proces Codexu běží přes Docker Compose.
+- Scanner zadává hodinové a mimořádné analýzy, řídí ověřovací přeměření a obnovuje frontu po výpadku.
+- Webový monitor na portu 8680 poskytuje graf spektra, vodopád, pojmenované signály, události a upozornění v prohlížeči.
+- Archiv výkonu uchovává průchody 24 hodin, minutové souhrny 30 dní a hodinové souhrny 365 dní. Součástí projektu je simulace a sada testů.

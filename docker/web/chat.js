@@ -102,6 +102,86 @@ $("request").onsubmit = async (e) => {
   }
 };
 
+function askIQ(event) {
+  const iq = event.iq;
+  $("iq-source").textContent = event.message + " · " + period(iq.start, iq.end);
+  $("iq-coverage").textContent =
+    "Uloženo " +
+    iq.sweeps +
+    " z " +
+    iq.expected_sweeps +
+    " průchodů. Dostupné nejdéle do " +
+    clock(iq.expires, true) +
+    ".";
+  $("iq-question").value =
+    "Rozeber původní IQ z této události. Jak se měnil výkon mezi průchody a co z toho lze vyvodit?";
+  formError("iq-error");
+  $("iq-form").onsubmit = async (e) => {
+    e.preventDefault();
+    if ($("iq-submit").disabled) return;
+    $("iq-submit").disabled = true;
+    try {
+      const job = await api("analyze", {
+        band: iq.band,
+        start: iq.start,
+        end: iq.end,
+        question: $("iq-question").value,
+        iq_event_id: iq.id,
+      });
+      if ($("iq-request").open) {
+        $("iq-request").close();
+        openChat(job.id);
+      }
+      refresh();
+    } catch (err) {
+      formError("iq-error", err.message);
+    } finally {
+      $("iq-submit").disabled = false;
+    }
+  };
+  $("iq-request").showModal();
+}
+
+function iqDetails(iq) {
+  const view = text("details", "", "measured");
+  view.append(
+    text("summary", "Rozbor IQ · " + mhz(iq.measured_mhz) + " MHz"),
+    text(
+      "p",
+      "Okno od " +
+        clock(Date.parse(iq.window_local) / 1000, true) +
+        " · " +
+        iq.sweeps +
+        " z " +
+        iq.expected_sweeps +
+        " průchodů · délka bloku " +
+        fmt(iq.block_us, 1) +
+        " µs",
+    ),
+    text(
+      "p",
+      "Maximum " +
+        db(iq.peak_db) +
+        " · medián " +
+        db(iq.median_db) +
+        " · 10. až 90. percentil " +
+        db(iq.p10_db) +
+        " až " +
+        db(iq.p90_db),
+    ),
+    text(
+      "p",
+      "V " +
+        iq.sweeps_12db_above_local_median +
+        " z " +
+        iq.sweeps +
+        " průchodů byl signál alespoň 12 dB nad mediánem výřezu. Měření jsou přerušovaná.",
+    ),
+    text("p", "Uložený výpočet · původní IQ nejdéle do " + clock(iq.raw_expires_utc, true), "caption"),
+  );
+  return view;
+}
+
 let activeChat;
 const drafts = new Map();
 
@@ -119,6 +199,8 @@ function showChat(id) {
   $("chat-original").replaceChildren(empty("Načítám analýzu…"));
   $("chat-replies").replaceChildren();
   $("older-replies").hidden = $("starters").hidden = true;
+  $("chat-iq-label").hidden = true;
+  $("chat-iq").replaceChildren();
   $("followup").value = drafts.get(id) || "";
   formError("chat-error");
   updateComposer();
@@ -199,10 +281,11 @@ function chatTurn(item, original) {
     status.setAttribute("role", "status");
     reply.append(status);
   }
+  if (item.iq_summary) reply.append(iqDetails(item.iq_summary));
   if (item.frequency_data.length) reply.append(measurementDetails(item.frequency_data));
   if (item.result) reply.append(resultDetails(item));
   for (const detail of reply.querySelectorAll("details")) {
-    detail.dataset.key = item.id + (detail.classList.contains("measured") ? "-values" : "-evidence");
+    detail.dataset.key = item.id + detail.querySelector("summary").textContent;
   }
   container.append(reply);
   return container;
@@ -220,6 +303,22 @@ function renderChat(chat, data, older) {
     $("chat-scope").textContent = scope + " · " + period(data.start, data.end);
   }
   if (initial || older) $("older-replies").hidden = !data.has_older;
+  const choices = data.iq_events || [];
+  const ids = choices.map((iq) => iq.id).join();
+  if (chat.iqIds !== ids) {
+    chat.iqIds = ids;
+    const select = $("chat-iq");
+    const oldSelection = select.value;
+    select.replaceChildren(new Option("Bez nového rozboru IQ", ""));
+    for (const iq of choices) {
+      const f = iq.frequency_mhz ? mhz(iq.frequency_mhz) + " MHz" : "Šum · " + names[iq.band];
+      select.add(new Option(clock(iq.start, true) + " · " + f + " · č. " + iq.id, iq.id));
+    }
+    if (oldSelection && !choices.some((iq) => String(iq.id) === oldSelection)) {
+      formError("chat-error", "Vybraný IQ záznam už není dostupný.");
+    } else select.value = oldSelection;
+    $("chat-iq-label").hidden = !choices.length;
+  }
   if (!older) chat.last = data.replies.at(-1) || data.original;
   const changed =
     initial ||
@@ -301,7 +400,13 @@ $("chat-form").onsubmit = async (e) => {
   updateComposer();
   formError("chat-error");
   try {
-    await api("chat", { id: chat.id, previous_id: chat.last.id, question: $("followup").value.trim() });
+    await api("chat", {
+      id: chat.id,
+      previous_id: chat.last.id,
+      question: $("followup").value.trim(),
+      iq_event_id: Number($("chat-iq").value) || null,
+    });
+    if (activeChat === chat) $("chat-iq").value = "";
     drafts.delete(chat.id);
     if (activeChat === chat) $("followup").value = "";
     refresh();

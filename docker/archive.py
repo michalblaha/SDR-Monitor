@@ -13,6 +13,7 @@ import numpy as np
 import pyarrow.parquet as pq
 from common import DATA, DETECTION, INTERVAL, SOURCE, WINDOW, encode, publish, read_json, slots
 from detector import parquet, quarantine
+from event_iq import IQArchive
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS labels(
 
 class Store:
     def __init__(self, path=DATA):
+        self.iq = IQArchive()
         self.path = Path(path)
         self.minute = self.path / "minutes"
         self.raw = self.path / "detail"

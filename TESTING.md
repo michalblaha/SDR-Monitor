@@ -22,7 +22,8 @@ Zkoušky proběhly 24. prosince 2026 na Macu Apple M1 s Docker Desktop, HackRF O
 | Přesun projektu | Po přejmenování adresáře na `SDR-Monitor` ukazoval Compose na nový soubor projektu, zůstaly stejné čtyři svazky i 457 dříve uzavřených měření. Kontrolní součty všech osmi původních CSV a logů se shodovaly. |
 | Dotaz a navazující odpověď | Na živém archivu prošel v Chromu výběr vlastní hodiny, dotaz na konkrétní frekvenci, obnovení stránky při zpracování navazující otázky a návrat přes filtr chatů. Obě odpovědi přišly od Codexu. Nezávislá kontrola porovnala maximum s podrobnými průchody a čas maxima i váženou obsazenost se 120 minutovými soubory za obě hodiny. |
 | Obnova chatu | Izolovaná sestava se zastavenou AI přijala otázku k hodinové analýze. Po zopakování požadavku, restartu scanneru a obnovení AI vznikla právě jedna odpověď se stejnými podklady. |
-| Další testy | 53 automatických testů pokrývá také přenos FFT, chybějící a poškozené dávky, časové mezery, opakovanou hodinu při změně času, obnovu po chybě, souběh úloh, omezení přeměření a kontrolu odpovědí modelu. |
+| IQ událostí | Známý syntetický tón ve čtyřech polohách prokládaného spektra ověřil shodu živého a opakovaného výpočtu do 0,01 dB. Po šesti běžných oknech detektor sám rozpoznal testovací odchylku v sedmém a scanner uchoval všech 960 průchodů z odpovídající minuty. Testy dále kontrolují výběr časového okna, šum, vyřazení při plné paměti, platnost s posunem hodin, chybějící data, výslovné zadání a zachování výpočtu po expiraci vzorků. |
+| Další testy | 61 automatických testů pokrývá také přenos FFT, chybějící a poškozené dávky, časové mezery, opakovanou hodinu při změně času, obnovu po chybě, souběh úloh, omezení přeměření a kontrolu odpovědí modelu. |
 
 ### První částečná hodina
 
@@ -72,10 +73,13 @@ ruff format --check docker scripts tests
 node --check docker/web/app.js
 node --check docker/web/chat.js
 python -m pytest -q
+python -m pytest -q tests/check_iq.py
 PYTHONPATH=docker python tests/check_history.py
 ```
 
 Na stroji bez Google Chrome na standardní cestě macOS doinstalujte prohlížeč pro testy příkazem `python -m playwright install chromium`.
+
+Test `check_iq.py` spouští izolovaný dashboard nad syntetickými vzorky. Ověří v mobilním rozložení zadání z události, připojení IQ k navazující otázce a dostupnost výsledku po expiraci. Používá zkušební odpovědi a nepotřebuje přístup k přijímači ani skutečný účet.
 
 ### Izolované sestavy
 

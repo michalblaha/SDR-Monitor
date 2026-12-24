@@ -147,7 +147,10 @@
           <h1>Události</h1>
           <button id="ack">Označit vše jako přečtené</button>
         </div>
-        <button id="only-alerts" aria-pressed="false">Jen nepřečtená upozornění</button>
+        <div class="row analysis-filters">
+          <button id="only-alerts" aria-pressed="false">Jen nepřečtená upozornění</button>
+          <span id="iq-status" class="caption"></span>
+        </div>
         <div id="events-list" class="cards"></div>
         <button id="older-events" hidden>Starší události</button>
         <button id="older-alerts" hidden>Starší upozornění</button>
@@ -207,6 +210,25 @@
         </div>
       </form>
     </dialog>
+    <dialog id="iq-request" aria-labelledby="iq-title">
+      <form id="iq-form">
+        <h2 id="iq-title">Analýza signálu z IQ</h2>
+        <p id="iq-source" class="text"></p>
+        <p id="iq-coverage"></p>
+        <label
+          >Otázka k události<textarea id="iq-question" rows="4" required maxlength="1200"></textarea>
+        </label>
+        <p class="caption">
+          Scanner spočítá charakteristiky z krátkých úseků původního signálu. Codex dostane jen číselné
+          výsledky a otázku. Chat je sdílený.
+        </p>
+        <p class="form-error" id="iq-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="cancel">Zrušit</button
+          ><button class="primary" id="iq-submit">Zadat analýzu</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="chat" aria-labelledby="chat-title">
       <div class="row chat-head">
         <div>
@@ -224,6 +246,10 @@
         <div id="chat-replies"></div>
       </div>
       <form id="chat-form">
+        <label id="chat-iq-label" hidden
+          >Připojit rozbor IQ z události
+          <select id="chat-iq"></select>
+        </label>
         <div class="starters" id="starters" hidden>
           <button type="button">Co nejvíc vybočuje?</button>
           <button type="button">Porovnej s předchozím obdobím.</button>

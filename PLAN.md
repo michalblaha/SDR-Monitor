@@ -17,7 +17,7 @@ Provozní konfigurace má `restart: unless-stopped`. Scanner nečeká na spušt�
 1. Výchozí volbou bylo přímé USB do scanneru. Při testu [USB/IP v Docker Desktop](https://docs.docker.com/desktop/features/usbip/) na tomto Macu proběhla identifikace i krátký příjem. Při ukončování přenosu došlo k pádu linuxového jádra Docker VM. Tato cesta je z nasazení vyřazená.
 2. Mac používá lokální adaptér `scripts/usb_bridge.py` a knihovnu libhackrf. Přepnutí z režimu Mayhem proběhne po ověření odpovědi identifikující PortaPack, Mayhem a HackRF One. Adaptér zpracuje pouze omezený soubor parametrů pro příjem a pošle vzorky soukromým kanálem `docker compose exec -T` do scanneru. Po ztrátě spojení se znovu připojí. Nevystavuje hostitelský síťový port.
 3. V Linuxu je připravena konfigurace [docker-compose.usb.yml](docker-compose.usb.yml). Kontejner používá stejný přijímací modul přímo přes libhackrf. Je třeba nastavit `HACKRF_DEVICE` pro konkrétní zařízení. Na jiném hardwaru je nutné funkčnost samostatně ověřit.
-4. Výpočet spektra probíhá ve scanneru podle [algoritmu hackrf_sweep](https://github.com/greatscottgadgets/hackrf/blob/v2026.01.3/host/hackrf-tools/src/hackrf_sweep.c) s Hannovým oknem a prokládanými bloky. Používá se 20 MS/s, filtr 15 MHz, LNA 16 dB, VGA 20 dB, vypnutý RF zesilovač a vypnuté napájení antény. Aplikace nepoužívá vysílání ani dekódování zpráv. IQ vzorky se po výpočtu zahodí.
+4. Výpočet spektra probíhá ve scanneru podle [algoritmu hackrf_sweep](https://github.com/greatscottgadgets/hackrf/blob/v2026.01.3/host/hackrf-tools/src/hackrf_sweep.c) s Hannovým oknem a prokládanými bloky. Používá se 20 MS/s, filtr 15 MHz, LNA 16 dB, VGA 20 dB, vypnutý RF zesilovač a vypnuté napájení antény. Aplikace nepoužívá vysílání ani dekódování zpráv. Pro události uchovává scanner dočasné IQ záznamy podle pravidel níže.
 
 ## Plán měření
 
@@ -63,6 +63,16 @@ Po mimořádné analýze lze provést jediné přeměření na skutečně namě�
 - Při uvedení konkrétní frekvence nebo rozsahu vybere scanner odpovídající profil s nejjemnějším rozlišením z původního měření. Čtení minutových souborů probíhá mimo zámek databáze. Pro jeden bod používá nejbližší střed FFT, pro rozsah body uvnitř výběru. Pokud je interval užší než rozestup bodů a žádný střed v něm neleží, použije nejbližší bod ke středu intervalu.
 - Za zvolené i předchozí stejně dlouhé období s totožným profilem spočítá maximum, čas okna s maximem, medián dílčích mediánů, obvyklou úroveň, počty průchodů a obsazenost váženou počtem průchodů. Přidá vývoj v nejvýše šesti časových úsecích. Chybějící údaje označí. Informace o frekvenci už uložené v původním dotazu nebo posledních výměnách lze znovu použít po vypršení retence minutových souborů.
 - Přednost mají mimořádné analýzy, kontroly přeměření a pravidelné hodiny. Ruční požadavky včetně chatu sdílejí limit tří za klouzavou minutu a šesti nevyřízených požadavků. Dotazy `question` a `chat` jsou oddělené od automatických hlášení. Jejich odpovědi scanner vynechává při sestavování budoucích souhrnů a neumožňuje jim spustit upozornění ani přeměření.
+
+## Uchování vzorků při anomálii
+
+Při příjmu přes adaptér macOS nebo přímo přes libhackrf uchovává scanner v paměti původní osmibitové dvojice I/Q z úseků, které skutečně použil při FFT. Přenáší se část USB bloku zvolená pro dané rozlišení. Z každého dokončeného průchodu si scanner pamatuje vazbu na konkrétní USB blok a použitou část spektra. Simulace, přehrávání CSV a režim externího programu `hackrf_sweep` skutečné IQ neposkytují.
+
+Při běžném minutovém okně pokrývá vyrovnávací paměť nejvýše tři minuty nebo 96 MiB vzorků. Po vzniku nové události typu `signal` si scanner ponechá bloky pro odpovídající výřez po 5 MHz ze stejného okna. Záznamy uchovává v paměti pod ID události. Limit je 1 GiB na vzorky včetně údajů o pořadí částí spektra. Před vyčerpáním místa odstraňuje nejstarší záznamy. K tomu je třeba přičíst režii procesu a dočasných výpočtů.
+
+Dostupnost končí nejpozději 47 hodin 59 minut od začátku okna nebo první dávky, podle toho, co bylo dříve. Kontrola při čtení platí nezávisle na úklidu každých pět sekund. Zastavení procesu záznamy uvolní. Historie detekcí, rozborů a chatu je samostatná.
+
+Uživatel může předat celé kladné `iq_event_id` spolu s otázkou v `POST /api/analyze` nebo `POST /api/chat`. Scanner kontroluje pásmo, interval a dostupnost. Znovu spočítá FFT samostatně pro každý blok a předá pouze statistiky. Počet překročení mediánu daného výřezu o 12 dB používá jinou referenci než dlouhodobá obsazenost detektoru. Převzatý výpočet ve vlákně označuje `iq_summary_from_history`. Žádný dotaz neprodlužuje životnost vzorků.
 
 ## Upozornění a archiv
 
